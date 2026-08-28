@@ -47,7 +47,11 @@ const App = () => {
   const [, setTick] = useState(0);
   const refresh = () => setTick(t => t + 1);
 
-  const cells = GRID_CELLS;\n\n  const SQUARES = React.useMemo(() => Object.fromEntries((data || []).map((d:any) => [d.code, d])), [data]);\nreturn (
+  const cells = GRID_CELLS;
+
+  const SQUARES = React.useMemo(() => Object.fromEntries((data || []).map((d:any) => [d.code, d])), [data]);
+
+  return (
     <div style={{ padding: 16 }}>
       <h1>Campaign World Planner — Map</h1>
 
@@ -180,4 +184,3 @@ const App = () => {
 };
 
 export default App;
-
