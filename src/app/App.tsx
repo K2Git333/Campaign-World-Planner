@@ -1,6 +1,6 @@
 ﻿/* src/app/App.tsx */
 import React, { useState } from 'react';
-import { data, GRID_CELLS, setAreaStatus, setRestMarking, setSquareTheme } from './components/data';
+import * as Data from './components/data';
 
 const squareSize = 56;
 
@@ -47,7 +47,7 @@ const App = () => {
   const [, setTick] = useState(0);
   const refresh = () => setTick(t => t + 1);
 
-  const cells = GRID_CELLS;
+  const cells = Data.GRID_CELLS;
 
   const SQUARES = React.useMemo(() => Object.fromEntries((data || []).map((d:any) => [d.code, d])), [data]);
 
@@ -74,18 +74,18 @@ const App = () => {
               key={code}
               onClick={() => {
                 const next = cycleRest(sq?.restMarking);
-                setRestMarking(code, next as any);
+                Data.setRestMarking(code, next as any);
                 refresh();
               }}
               onDoubleClick={() => {
                 const next = cycleStatus(sq?.areaStatus);
-                setAreaStatus(code, next as any);
+                Data.setAreaStatus(code, next as any);
                 refresh();
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 const next = cycleTheme(sq?.theme);
-                setSquareTheme(code, next as any);
+                Data.setSquareTheme(code, next as any);
                 refresh();
               }}
               style={{
@@ -184,3 +184,4 @@ const App = () => {
 };
 
 export default App;
+
