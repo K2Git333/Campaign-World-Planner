@@ -1,4 +1,4 @@
-﻿export interface CellData {
+export interface CellData {
   id: string;
   code: string;
   title: string;
