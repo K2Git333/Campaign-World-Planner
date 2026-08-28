@@ -1,6 +1,6 @@
 ﻿/* src/app/App.tsx */
 import React, { useState } from 'react';
-import { data, SQUARES, GRID_CELLS, setAreaStatus, setRestMarking, setSquareTheme } from './components/data';
+import { data, GRID_CELLS, setAreaStatus, setRestMarking, setSquareTheme } from './components/data';
 
 const squareSize = 56;
 
@@ -47,9 +47,7 @@ const App = () => {
   const [, setTick] = useState(0);
   const refresh = () => setTick(t => t + 1);
 
-  const cells = GRID_CELLS;
-
-  return (
+  const cells = GRID_CELLS;\n\n  const SQUARES = React.useMemo(() => Object.fromEntries((data || []).map((d:any) => [d.code, d])), [data]);\nreturn (
     <div style={{ padding: 16 }}>
       <h1>Campaign World Planner — Map</h1>
 
@@ -182,3 +180,4 @@ const App = () => {
 };
 
 export default App;
+
