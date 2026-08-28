@@ -84,3 +84,4 @@ export const GRID_CELLS: string[] = Array.from({ length: 81 }, (_, i) => {
   const row = Math.floor(i / 9) + 1;
   return `${col}${row}`;
 });
+export const data: { id: string; name: string; age: number }[] = [];
