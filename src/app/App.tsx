@@ -49,7 +49,10 @@ const App = () => {
 
   const cells = Data.GRID_CELLS;
 
-  const SQUARES = React.useMemo(() => Object.fromEntries((data || []).map((d:any) => [d.code, d])), [data]);
+  const SQUARES = React.useMemo(
+    () => Object.fromEntries((Data.data || []).map((d: any) => [d.code, d])),
+    [Data.data]
+  );
 
   return (
     <div style={{ padding: 16 }}>
@@ -64,7 +67,7 @@ const App = () => {
         }}
       >
         {cells.map((code) => {
-          const sq = SQUARES[code];
+          const sq = SQUARES[code] || {};
           const isCenter = sq?.isCenter;
           const bg = isCenter ? '#b5651d' : '#f3f4f6';
           const border = '#94a3b8';
@@ -118,52 +121,60 @@ const App = () => {
               </div>
 
               {sq?.areaStatus ? (
-                <div style={{
-                  position: 'absolute',
-                  top: 4,
-                  left: 4,
-                  fontSize: 14,
-                  color: sq.areaStatus === 'completed' ? 'red' : '#111',
-                }}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 4,
+                    left: 4,
+                    fontSize: 14,
+                    color: sq.areaStatus === 'completed' ? 'red' : '#111',
+                  }}
+                >
                   {statusLabel(sq.areaStatus)}
                 </div>
               ) : null}
 
               {sq?.restMarking ? (
-                <div style={{
-                  position: 'absolute',
-                  bottom: 4,
-                  right: 4,
-                  fontSize: sq.restMarking === 'long_rest' ? 14 : 10,
-                }}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 4,
+                    right: 4,
+                    fontSize: sq.restMarking === 'long_rest' ? 14 : 10,
+                  }}
+                >
                   {restLabel(sq.restMarking)}
                 </div>
               ) : null}
 
               {sq?.theme && sq.theme !== 'none' ? (
-                <div style={{
-                  position: 'absolute',
-                  top: 4,
-                  right: 4,
-                  background: 'rgba(255,255,255,0.8)',
-                  borderRadius: 4,
-                  padding: '0 4px',
-                  fontSize: 10,
-                }}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 4,
+                    right: 4,
+                    background: 'rgba(255,255,255,0.8)',
+                    borderRadius: 4,
+                    padding: '0 4px',
+                    fontSize: 10,
+                  }}
+                >
                   {themeBadge(sq.theme)}
                 </div>
               ) : null}
 
               {isCenter ? (
-                <div style={{
-                  position: 'absolute',
-                  left: 0,
-                  right: 0,
-                  top: '40%',
-                  transform: 'translateY(-50%)',
-                  fontWeight: 700,
-                  fontSize: 12,
-                }}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    top: '40%',
+                    transform: 'translateY(-50%)',
+                    fontWeight: 700,
+                    fontSize: 12,
+                  }}
+                >
                   Cornucopia
                 </div>
               ) : null}
@@ -184,4 +195,3 @@ const App = () => {
 };
 
 export default App;
-
