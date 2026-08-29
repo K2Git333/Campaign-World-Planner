@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, Fragment } from "react";
 import {
   MapEntry,
   REGION_PALETTE,
@@ -325,32 +325,64 @@ export function EditModal({ map, onSave, onClose }: Props) {
           </div>
 
           {draft.isRestingLocation && (
-            <Field label="Cover Level" mb={14}>
-              <div style={{ display: "flex", gap: 6 }}>
-                {COVER_OPTIONS.map(({ value, label }) => {
-                  const active = (draft.coverType ?? "none") === value;
-                  return (
-                    <button
-                      key={value}
-                      onClick={() => setVal("coverType", value)}
-                      style={{
-                        background: active ? "#1a2e0522" : "#080a0e",
-                        border: `1px solid ${active ? "#a3e635" : "#1e2535"}`,
-                        color: active ? "#a3e635" : "#4b5568",
-                        borderRadius: 6,
-                        padding: "6px 14px",
-                        fontSize: 12,
-                        cursor: "pointer",
-                        fontFamily: "inherit",
-                        transition: "all 0.12s",
-                      }}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
+            <Fragment>
+              <Field label="Cover Level" mb={14}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {COVER_OPTIONS.map(({ value, label }) => {
+                    const active = (draft.coverType ?? "none") === value;
+                    return (
+                      <button
+                        key={value}
+                        onClick={() => setVal("coverType", value)}
+                        style={{
+                          background: active ? "#1a2e0522" : "#080a0e",
+                          border: `1px solid ${active ? "#a3e635" : "#1e2535"}`,
+                          color: active ? "#a3e635" : "#4b5568",
+                          borderRadius: 6,
+                          padding: "6px 14px",
+                          fontSize: 12,
+                          cursor: "pointer",
+                          fontFamily: "inherit",
+                          transition: "all 0.12s",
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+              <Field label="Rest Type" mb={14}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {[
+                    { value: "none",  label: "No Rest"    },
+                    { value: "short", label: "Short Rest" },
+                    { value: "long",  label: "Long Rest"  },
+                  ].map(({ value, label }) => {
+                    const active = (draft.restType ?? "none") === value;
+                    return (
+                      <button
+                        key={value}
+                        onClick={() => setVal("restType", value)}
+                        style={{
+                          background: active ? "#1a2e0522" : "#080a0e",
+                          border: `1px solid ${active ? "#a3e635" : "#1e2535"}`,
+                          color: active ? "#a3e635" : "#4b5568",
+                          borderRadius: 6,
+                          padding: "6px 14px",
+                          fontSize: 12,
+                          cursor: "pointer",
+                          fontFamily: "inherit",
+                          transition: "all 0.12s",
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+            </Fragment>
           )}
 
           {/* ── Section: Content ─────────────────────────────── */}

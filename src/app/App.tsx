@@ -36,6 +36,26 @@ function extractContent(m: MapEntry): ContentFields {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// BORDER COLOR BLENDING
+// ─────────────────────────────────────────────────────────────────────────────
+
+function blendColors(c1: string, c2: string): string {
+  const toRgb = (c: string) => {
+    const hex = c.replace('#', '');
+    const full = hex.length === 3 ? hex.split('').map(ch => ch + ch).join('') : hex;
+    return [0, 2, 4].map(i => parseInt(full.substr(i, 2), 16));
+  };
+  const [r1, g1, b1] = toRgb(c1);
+  const [r2, g2, b2] = toRgb(c2);
+  return `#${[Math.round((r1 + r2) / 2), Math.round((g1 + g2) / 2), Math.round((b1 + b2) / 2)].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+const NORTH_BORDER = blendColors(REGION_PALETTE.iw.accent, REGION_PALETTE.vm.accent);
+const SOUTH_BORDER = blendColors(REGION_PALETTE.gp.accent, REGION_PALETTE.dd.accent);
+const WEST_BORDER  = blendColors(REGION_PALETTE.iw.accent, REGION_PALETTE.gp.accent);
+const EAST_BORDER  = blendColors(REGION_PALETTE.vm.accent, REGION_PALETTE.dd.accent);
+
+// ─────────────────────────────────────────────────────────────────────────────
 // APP
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -333,14 +353,14 @@ export default function App() {
         {/* Top labels: IW | North Border | VM */}
         <RegionLabelRow
           left="❄ Icy Wastelands" leftColor={REGION_PALETTE.iw.accent}
-          center="North Border"   centerColor={REGION_PALETTE.border.accent}
+          center="North Border"   centerColor={NORTH_BORDER}
           right="🌋 Volcanic Mountains" rightColor={REGION_PALETTE.vm.accent}
           mb={4}
         />
 
         {/* Grid + W / E axis labels */}
         <div style={{ display: "flex", alignItems: "stretch", gap: 5 }}>
-          <AxisLabel text="West Border" color={REGION_PALETTE.border.accent} />
+          <AxisLabel text="West Border" color={WEST_BORDER} />
 
           <div style={{
             display: "grid",
@@ -387,13 +407,13 @@ export default function App() {
             })}
           </div>
 
-          <AxisLabel text="East Border" color={REGION_PALETTE.border.accent} right />
+          <AxisLabel text="East Border" color={EAST_BORDER} right />
         </div>
 
         {/* Bottom labels: GP | South Border | DD */}
         <RegionLabelRow
           left="🌿 Grassy Plains"  leftColor={REGION_PALETTE.gp.accent}
-          center="South Border"    centerColor={REGION_PALETTE.border.accent}
+          center="South Border"    centerColor={SOUTH_BORDER}
           right="🏜 Dry Desert"    rightColor={REGION_PALETTE.dd.accent}
           mt={4}
         />

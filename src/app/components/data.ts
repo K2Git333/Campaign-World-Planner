@@ -20,6 +20,7 @@ export interface MapEntry {
   // Resting location
   isRestingLocation: boolean;
   coverType: CoverType;
+  restType: "none" | "short" | "long";
   // Visual theme override
   theme: string;
 }
@@ -72,8 +73,8 @@ export const EXPLORATION_DEFS: Record<ExplorationState, {
 }> = {
   not_viewed:  { label: "Not Viewed",  icon: "●",  borderColor: "#000000",  glowColor: "none"        },
   viewed:      { label: "Viewed",      icon: "👁",  borderColor: "#60a5fa",  glowColor: "#60a5fa33"   },
-  in_progress: { label: "In Progress", icon: "⚔",  borderColor: "#fbbf24",  glowColor: "#fbbf2455"   },
-  completed:   { label: "Completed",   icon: "✓",  borderColor: "#ef4444",  glowColor: "#ef444455"   },
+  in_progress: { label: "In Progress", icon: "👁",  borderColor: "#fbbf24",  glowColor: "#fbbf2455"   },
+  completed:   { label: "Completed",   icon: "✗",  borderColor: "#ef4444",  glowColor: "#ef444455"   },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -257,6 +258,7 @@ export function mkEmpty(id: string, region: string): MapEntry {
     imageUrl: "",
     isRestingLocation: false,
     coverType: "none",
+    restType: "none",
     theme: "",
   };
 }

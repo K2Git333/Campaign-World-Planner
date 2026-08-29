@@ -38,70 +38,49 @@ export function MapCell({
   isSearchMatch, isSearchDimmed,
   onClick, onDragStart, onDragEnd, onDragOver, onDragLeave, onDrop,
 }: Props) {
-  const pal = REGION_PALETTE[cssBase] ?? REGION_PALETTE["border"];
   const filled = hasContent(data);
   const chain = filled ? chainFor(id) : undefined;
   const theme = data.theme ? THEMES[data.theme] : undefined;
   const expDef = EXPLORATION_DEFS[data.explorationState ?? "not_viewed"];
 
-  // ── Fog of War: not_viewed ─────────────────────────────────────────
-  if (data.explorationState === "not_viewed") {
-    return (
-      <div
-        draggable
-        onClick={onClick}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
-        title={`${id} — Fog of War`}
-        style={{
-          width: "100%",
-          aspectRatio: "1",
-          background: "#000000",
-          borderRadius: 5,
-          cursor: "pointer",
-          border: isSwapFirst
-            ? "2px solid #f0c040"
-            : isDragOver
-            ? "2px solid #3fb950"
-            : isSearchMatch
-            ? "2px solid #fbbf24"
-            : "1.5px solid #111",
-          boxShadow: isSwapFirst
-            ? "0 0 0 2px #f0c040, 0 0 12px #f0c04066"
-            : isDragOver
-            ? "0 0 0 2px #3fb950, 0 0 14px #3fb95055"
-            : "none",
-          opacity: isDragSource ? 0.35 : isSearchDimmed ? 0.12 : 1,
-          transition: "border-color 0.12s, box-shadow 0.12s, opacity 0.12s",
-          userSelect: "none",
-          position: "relative",
-          overflow: "hidden",
-        }}
-        onMouseEnter={(e) => {
-          const el = e.currentTarget as HTMLElement;
-          el.style.transform = "scale(1.07)";
-          el.style.zIndex = "30";
-        }}
-        onMouseLeave={(e) => {
-          const el = e.currentTarget as HTMLElement;
-          el.style.transform = "scale(1)";
-          el.style.zIndex = "1";
-        }}
-      >
-        {/* Subtle fog texture lines */}
-        <div style={{
-          position: "absolute", inset: 0,
-          backgroundImage: "repeating-linear-gradient(135deg, transparent, transparent 6px, rgba(255,255,255,0.018) 6px, rgba(255,255,255,0.018) 7px)",
-        }} />
-      </div>
-    );
-  }
+  // ── Border palette blending ────────────────────────────────────────
+  // Helper: blend two hex colors via RGB averaging
+  const blendHex = (a: string, b: string): string => {
+    const toRgb = (c: string) => {
+      const hex = c.replace('#', '');
+      const full = hex.length === 3 ? hex.split('').map(ch => ch + ch).join('') : hex;
+      return [0, 2, 4].map(i => parseInt(full.substr(i, 2), 16));
+    };
+    const [r1, g1, b1] = toRgb(a);
+    const [r2, g2, b2] = toRgb(b);
+    return `#${[Math.round((r1 + r2) / 2), Math.round((g1 + g2) / 2), Math.round((b1 + b2) / 2)].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+  };
+
+  // Determine blended palette for border cells
+  const getBorderPalette = (): typeof REGION_PALETTE[string] | undefined => {
+    let a: keyof typeof REGION_PALETTE, b: keyof typeof REGION_PALETTE;
+    switch (data.region) {
+      case "North Border": a = "iw"; b = "vm"; break;
+      case "South Border": a = "gp"; b = "dd"; break;
+      case "West Border":  a = "iw"; b = "gp"; break;
+      case "East Border":  a = "vm"; b = "dd"; break;
+      default: return undefined;
+    }
+    const pa = REGION_PALETTE[a];
+    const pb = REGION_PALETTE[b];
+    return {
+      bg: blendHex(pa.bg, pb.bg),
+      border: blendHex(pa.border, pb.border),
+      text: blendHex(pa.text, pb.text),
+      accent: blendHex(pa.accent, pb.accent),
+    };
+  };
+
+  const borderPalette = getBorderPalette();
+  const pal = borderPalette ?? REGION_PALETTE[cssBase] ?? REGION_PALETTE["border"];
 
   // ── Border colors ──────────────────────────────────────────────────
-  // Priority: swap > dragover > search > exploration > theme > chain > region
+  // Priority: swap > dragover > search > exploration > theme > chain > border-blend > region
   let borderColor: string;
   let boxShadow = "none";
 
@@ -138,6 +117,7 @@ export function MapCell({
 
   // ── "Viewed" state: image + name only, no code ─────────────────────
   const isViewed = data.explorationState === "viewed";
+  const isNotViewed = data.explorationState === "not_viewed";
 
   // Tooltip
   const tooltip = [
@@ -225,8 +205,8 @@ export function MapCell({
         }} />
       )}
 
-      {/* Content dot (filled indicator) — not shown in "viewed" */}
-      {filled && !isViewed && (
+      {/* Content dot (filled indicator) — not shown in "viewed" or "not_viewed" */}
+      {filled && !isViewed && !isNotViewed && (
         <div style={{
           position: "absolute",
           top: stripeColor ? 6 : 3,
@@ -240,7 +220,7 @@ export function MapCell({
       )}
 
       {/* Exploration state badge (top-left for in_progress / completed) */}
-      {(data.explorationState === "in_progress" || data.explorationState === "completed" || data.explorationState === "viewed") && (
+      {(data.explorationState === "in_progress" || data.explorationState === "completed") && (
         <div style={{
           position: "absolute",
           top: 3, left: 3,
@@ -280,22 +260,44 @@ export function MapCell({
         </div>
       )}
 
-      {/* Cell content — in "viewed" state: no ID code, just name */}
-      {isViewed ? (
-        <div style={{ position: "relative", zIndex: 2, textAlign: "center", padding: "0 2px" }}>
-          {data.name && (
-            <div style={{
-              fontSize: 9, fontWeight: 700, lineHeight: 1.2,
-              color: "#ffffff",
-              textShadow: "0 1px 4px rgba(0,0,0,0.9)",
-              overflow: "hidden",
-              display: "-webkit-box",
-              WebkitLineClamp: 3,
-              WebkitBoxOrient: "vertical",
-            }}>
-              {data.name}
-            </div>
-          )}
+      {/* Rest type campfire overlay */}
+      {data.restType === "short" && (
+        <div style={{
+          position: "absolute",
+          bottom: 2, right: 2,
+          fontSize: 9,
+          lineHeight: 1,
+          zIndex: 4,
+          textShadow: "0 0 4px rgba(255,140,0,0.8)",
+        }}>
+          🔥
+        </div>
+      )}
+      {data.restType === "long" && (
+        <div style={{
+          position: "absolute",
+          bottom: 1, right: 1,
+          fontSize: 13,
+          lineHeight: 1,
+          zIndex: 4,
+          textShadow: "0 0 8px rgba(255,160,0,0.9), 0 0 4px rgba(255,200,0,0.6)",
+        }}>
+          🔥
+        </div>
+      )}
+
+      {/* Cell content — not_viewed shows ID only; all others show ID + name */}
+      {isNotViewed ? (
+        <div style={{ position: "relative", zIndex: 2, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
+          <div style={{
+            fontSize: 9, lineHeight: 1,
+            color: hasImage ? "#ddd" : pal.text,
+            opacity: hasImage ? 0.8 : 0.55,
+            letterSpacing: "0.3px",
+            textShadow: hasImage ? "0 1px 3px rgba(0,0,0,0.9)" : "none",
+          }}>
+            {id}
+          </div>
         </div>
       ) : (
         <div style={{ position: "relative", zIndex: 2, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
