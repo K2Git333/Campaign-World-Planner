@@ -3,11 +3,11 @@ import {
   MapEntry,
   REGION_PALETTE,
   THEMES,
-  CHAINS,
   EXPLORATION_DEFS,
   ExplorationState,
   CoverType,
   chainFor,
+  mkEmpty,
 } from "./data";
 
 interface Props {
@@ -25,7 +25,6 @@ const COVER_OPTIONS: { value: CoverType; label: string }[] = [
 export function EditModal({ map, onSave, onClose }: Props) {
   const [draft, setDraft] = useState<MapEntry>({ ...map });
   const nameRef = useRef<HTMLInputElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { nameRef.current?.focus(); }, []);
 
@@ -44,19 +43,6 @@ export function EditModal({ map, onSave, onClose }: Props) {
 
   const setVal = <K extends keyof MapEntry>(field: K, val: MapEntry[K]) =>
     setDraft((d) => ({ ...d, [field]: val }));
-
-  // Image file → data URI
-  function handleImageFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const result = ev.target?.result as string;
-      setVal("imageUrl", result);
-    };
-    reader.readAsDataURL(file);
-    e.target.value = "";
-  }
 
   const pal = REGION_PALETTE[
     map.region === "Icy Wastelands" ? "iw"
@@ -210,50 +196,6 @@ export function EditModal({ map, onSave, onClose }: Props) {
             </div>
           </Field>
 
-          {/* Image URL + upload */}
-          <Field label="Background Image" mb={14}>
-            <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-              <input
-                type="text"
-                value={draft.imageUrl}
-                onChange={set("imageUrl")}
-                placeholder="Paste image URL or upload a file…"
-                style={{ ...iStyle, flex: 1 }}
-              />
-              <button
-                onClick={() => fileRef.current?.click()}
-                style={{
-                  background: "#0d1117", border: "1px solid #1e2535", color: "#8b949e",
-                  padding: "0 12px", borderRadius: 6, cursor: "pointer", fontSize: 11,
-                  fontFamily: "inherit", whiteSpace: "nowrap", flexShrink: 0,
-                }}
-              >
-                📁 Upload
-              </button>
-              {draft.imageUrl && (
-                <button
-                  onClick={() => setVal("imageUrl", "")}
-                  style={{
-                    background: "#0d1117", border: "1px solid #3d1515", color: "#f87171",
-                    padding: "0 10px", borderRadius: 6, cursor: "pointer", fontSize: 11,
-                    fontFamily: "inherit", flexShrink: 0,
-                  }}
-                >✕</button>
-              )}
-            </div>
-            {draft.imageUrl && (
-              <div style={{
-                width: "100%", height: 70, borderRadius: 6, overflow: "hidden",
-                border: "1px solid #1e2535", backgroundImage: `url(${draft.imageUrl})`,
-                backgroundSize: "cover", backgroundPosition: "center",
-              }} />
-            )}
-            <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={handleImageFile} />
-            <div style={{ fontSize: 10, color: "#2e3447", marginTop: 4 }}>
-              Uploaded images are stored as data URIs in localStorage — keep files under 500 KB.
-            </div>
-          </Field>
-
           {/* ── Section: Exploration ─────────────────────────── */}
           <SectionHeader label="Exploration Status" />
 
@@ -354,11 +296,11 @@ export function EditModal({ map, onSave, onClose }: Props) {
               </Field>
               <Field label="Rest Type" mb={14}>
                 <div style={{ display: "flex", gap: 6 }}>
-                  {[
+                  {([
                     { value: "none",  label: "No Rest"    },
                     { value: "short", label: "Short Rest" },
                     { value: "long",  label: "Long Rest"  },
-                  ].map(({ value, label }) => {
+                  ] as const).map(({ value, label }) => {
                     const active = (draft.restType ?? "none") === value;
                     return (
                       <button
@@ -415,7 +357,19 @@ export function EditModal({ map, onSave, onClose }: Props) {
           flexShrink: 0,
           background: "#0a0c10",
         }}>
-          <span style={{ fontSize: 10, color: "#2e3447" }}>Ctrl+↵ to save · Esc to close</span>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <ModalBtn onClick={() => {
+              if (confirm("Clear ALL content from this cell? The cell ID and default color will be preserved.")) {
+                const cleared: MapEntry = {
+                  ...mkEmpty(map.id, map.region),
+                  id: map.id,
+                  region: map.region,
+                };
+                onSave(cleared);
+              }
+            }} variant="danger">Clear</ModalBtn>
+            <span style={{ fontSize: 10, color: "#2e3447" }}>Ctrl+↵ to save · Esc to close</span>
+          </div>
           <div style={{ display: "flex", gap: 8 }}>
             <ModalBtn onClick={onClose} variant="ghost">Cancel</ModalBtn>
             <ModalBtn onClick={() => onSave(draft)} variant="primary">💾 Save</ModalBtn>
@@ -492,15 +446,18 @@ function ModalBtn({
 }: {
   children: React.ReactNode;
   onClick?: () => void;
-  variant: "primary" | "ghost";
+  variant: "primary" | "ghost" | "danger";
 }) {
+  const bgColor = variant === "primary" ? "#1a6b2e" : variant === "danger" ? "#7f1d1d" : "transparent";
+  const textColor = variant === "primary" ? "#fff" : variant === "danger" ? "#f87171" : "#5a6278";
+  const borderColor = variant === "primary" ? "#22a84a" : variant === "danger" ? "#dc2626" : "#2a2f3e";
   return (
     <button
       onClick={onClick}
       style={{
-        background: variant === "primary" ? "#1a6b2e" : "transparent",
-        color: variant === "primary" ? "#fff" : "#5a6278",
-        border: `1px solid ${variant === "primary" ? "#22a84a" : "#2a2f3e"}`,
+        background: bgColor,
+        color: textColor,
+        border: `1px solid ${borderColor}`,
         padding: "7px 16px", borderRadius: 6, cursor: "pointer",
         fontSize: 13, fontFamily: "inherit",
         fontWeight: variant === "primary" ? 600 : 400,
@@ -509,11 +466,13 @@ function ModalBtn({
       onMouseEnter={(e) => {
         const el = e.currentTarget;
         if (variant === "primary") el.style.background = "#22a84a";
+        else if (variant === "danger") el.style.background = "#dc2626";
         else el.style.color = "#c9d1d9";
       }}
       onMouseLeave={(e) => {
         const el = e.currentTarget;
         if (variant === "primary") el.style.background = "#1a6b2e";
+        else if (variant === "danger") el.style.background = "#7f1d1d";
         else el.style.color = "#5a6278";
       }}
     >

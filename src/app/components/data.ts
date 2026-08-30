@@ -15,8 +15,6 @@ export interface MapEntry {
   clues: string;
   // Exploration tracking
   explorationState: ExplorationState;
-  // Background image (URL or data URI)
-  imageUrl: string;
   // Resting location
   isRestingLocation: boolean;
   coverType: CoverType;
@@ -87,7 +85,9 @@ export interface Chain {
   ids: string[];
 }
 
-export const CHAINS: Chain[] = [
+export const CHAINS_STORAGE_KEY = "cwp_chains";
+
+const defaultChains: Chain[] = [
   { label: "Dragon",       color: "#22c55e", ids: ["GP18","GP19","GP20","GP21"]        },
   { label: "Galeb Duhr",   color: "#a78bfa", ids: ["GP24","GP23","GP22"]               },
   { label: "Sacred Grove", color: "#34d399", ids: ["GP11","GP12","GP13"]               },
@@ -95,8 +95,37 @@ export const CHAINS: Chain[] = [
   { label: "Mark",         color: "#fb923c", ids: ["GP5","GP9","GP10","GP15"]          },
 ];
 
+let _chains: Chain[] = [];
+
+export function loadChains(): Chain[] {
+  try {
+    const raw = localStorage.getItem(CHAINS_STORAGE_KEY);
+    if (raw) {
+      return JSON.parse(raw);
+    }
+  } catch (_) {}
+  return defaultChains;
+}
+
+export function saveChains(chains: Chain[]): void {
+  localStorage.setItem(CHAINS_STORAGE_KEY, JSON.stringify(chains));
+}
+
+export function initializeChains() {
+  _chains = loadChains();
+}
+
+export function getChains(): Chain[] {
+  return _chains;
+}
+
+export function setChains(chains: Chain[]): void {
+  _chains = chains;
+  saveChains(chains);
+}
+
 export function chainFor(id: string): Chain | undefined {
-  return CHAINS.find((c) => c.ids.includes(id));
+  return _chains.find((c) => c.ids.includes(id));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -255,7 +284,6 @@ export function mkEmpty(id: string, region: string): MapEntry {
     notes: "",
     clues: "",
     explorationState: "not_viewed",
-    imageUrl: "",
     isRestingLocation: false,
     coverType: "none",
     restType: "none",

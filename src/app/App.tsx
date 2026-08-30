@@ -4,7 +4,10 @@ import {
   MapStore,
   GRID_CELLS,
   REGION_PALETTE,
-  CHAINS,
+  initializeChains,
+  getChains,
+  setChains,
+  Chain,
   STORAGE_KEY,
   buildDefaults,
   loadStore,
@@ -22,7 +25,7 @@ type ToastState = { msg: string; kind: "ok" | "err" } | null;
 type ContentFields = Pick<
   MapEntry,
   "name" | "type" | "description" | "notes" | "clues" |
-  "theme" | "explorationState" | "imageUrl" | "isRestingLocation" | "coverType"
+  "theme" | "explorationState" | "isRestingLocation" | "coverType"
 >;
 
 function extractContent(m: MapEntry): ContentFields {
@@ -30,7 +33,7 @@ function extractContent(m: MapEntry): ContentFields {
     name: m.name, type: m.type, description: m.description,
     notes: m.notes, clues: m.clues,
     theme: m.theme, explorationState: m.explorationState,
-    imageUrl: m.imageUrl, isRestingLocation: m.isRestingLocation,
+    isRestingLocation: m.isRestingLocation,
     coverType: m.coverType,
   };
 }
@@ -69,8 +72,21 @@ export default function App() {
   const [dragSrc, setDragSrc] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [activeChainFilter, setActiveChainFilter] = useState<string | null>(null);
+  const [newThemeName, setNewThemeName] = useState("");
+  const [newThemeColor, setNewThemeColor] = useState("#ffffff");
+  const [showMapInfo, setShowMapInfo] = useState(false);
+  const [chains, setChainsState] = useState<Chain[]>(() => {
+    initializeChains();
+    return getChains();
+  });
   const importRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ── Chain / Theme helpers ─────────────────────────────────────────────
+  const updateChains = (newChains: Chain[]) => {
+    setChainsState(newChains);
+    setChains(newChains);
+  };
 
   // ── Persist ──────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -141,7 +157,7 @@ export default function App() {
     const m = maps[id];
     if (!m) return false;
     if (activeChainFilter) {
-      const chain = CHAINS.find((c) => c.label === activeChainFilter);
+      const chain = chains.find((c) => c.label === activeChainFilter);
       return !!chain?.ids.includes(id);
     }
     if (!q) return false;
@@ -281,16 +297,17 @@ export default function App() {
         </div>
       </header>
 
-      {/* ═══════════════════════ CHAIN FILTER BAR ═══════════════════════════ */}
+      {/* ═══════════════════════ THEME FILTER BAR ═══════════════════════════ */}
       <div style={{
         background: "#0a0c10", borderBottom: "1px solid #13151e",
         padding: "7px 20px", display: "flex", alignItems: "center",
         gap: 10, flexWrap: "wrap", overflowX: "auto",
       }}>
         <span style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, flexShrink: 0 }}>
-          Chains
+          Themes
         </span>
-        {CHAINS.map((chain) => {
+        {/* Existing themes */}
+        {chains.map((chain) => {
           const active = activeChainFilter === chain.label;
           return (
             <button key={chain.label}
@@ -308,8 +325,65 @@ export default function App() {
             </button>
           );
         })}
+        {/* Add new theme */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            value={newThemeName}
+            onChange={(e) => setNewThemeName(e.target.value)}
+            placeholder="New theme name"
+            style={{
+              background: "#0d1117", border: "1px solid #1e2535",
+              color: "#c9d1d9", padding: "4px 8px",
+              borderRadius: 4, fontSize: 11, outline: "none",
+            }}
+          />
+          <input
+            type="color"
+            value={newThemeColor}
+            onChange={(e) => setNewThemeColor(e.target.value)}
+            style={{ width: 24, height: 24, padding: 0, border: "none", cursor: "pointer" }}
+          />
+          <button
+            onClick={() => {
+              const name = newThemeName.trim();
+              if (!name) return;
+              const exists = chains.some(c => c.label === name);
+              if (exists) {
+                showToast(`Theme "${name}" already exists.`, "err");
+                return;
+              }
+              const newChain = { label: name, color: newThemeColor, ids: [] };
+              updateChains([...chains, newChain]);
+              setNewThemeName("");
+              setNewThemeColor("#ffffff");
+              showToast(`Theme "${name}" added.`);
+            }}
+            style={{
+              background: "#14532d", border: "none", color: "#fff",
+              padding: "3px 10px", borderRadius: 4, cursor: "pointer",
+              fontSize: 11, fontFamily: "inherit",
+            }}>
+            Add
+          </button>
+        </div>
+        {/* Map Info button */}
+        <button
+          onClick={() => setShowMapInfo(!showMapInfo)}
+          style={{
+            background: showMapInfo ? "#1e2535" : "transparent",
+            border: "1px solid #1e2535",
+            color: "#8b949e",
+            padding: "3px 10px",
+            borderRadius: 5,
+            cursor: "pointer",
+            fontSize: 11,
+            fontFamily: "inherit",
+            marginLeft: "auto",
+          }}>
+          ℹ Map Info
+        </button>
         {/* Legend */}
-        <div style={{ display: "flex", gap: 14, marginLeft: "auto", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
           {([
             ["❄ Icy Wastelands", "iw"],
             ["🌋 Volcanic Mtns",  "vm"],
@@ -430,6 +504,69 @@ export default function App() {
           }}
           onClose={() => setEditId(null)}
         />
+      )}
+
+      {/* ═══════════════════════ MAP INFO PANEL ════════════════════════════ */}
+      {showMapInfo && (
+        <div style={{
+          position: "fixed", top: 60, right: 20,
+          background: "#0e1117",
+          border: "1px solid #1e2535",
+          borderRadius: 10,
+          padding: 16,
+          zIndex: 600,
+          minWidth: 260,
+          maxWidth: 320,
+          boxShadow: "0 8px 32px rgba(0,0,0,0.6)",
+        }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, borderBottom: "1px solid #1e2535", paddingBottom: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#e2e8f0" }}>Map Information</span>
+            <button onClick={() => setShowMapInfo(false)} style={{ background: "none", border: "none", color: "#555", cursor: "pointer", fontSize: 16 }}>✕</button>
+          </div>
+
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Themes & Colors</div>
+            {chains.map((chain) => (
+              <div key={chain.label} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                <input
+                  type="color"
+                  value={chain.color}
+                  onChange={(e) => {
+                    const updated = chains.map(c => c.label === chain.label ? { ...c, color: e.target.value } : c);
+                    updateChains(updated);
+                  }}
+                  style={{ width: 20, height: 20, padding: 0, border: "none", cursor: "pointer" }}
+                />
+                <span style={{ fontSize: 11, color: "#c9d1d9" }}>{chain.label}</span>
+                <span style={{ fontSize: 10, color: "#3d4455", marginLeft: "auto" }}>({chain.ids.length} cells)</span>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Rest Markings</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+              <img src="/assets/Short Rest.png" alt="Short Rest" style={{ width: 20, height: 20, objectFit: "contain" }} />
+              <span style={{ fontSize: 11, color: "#c9d1d9" }}>Short Rest</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+              <img src="/assets/Long Rest.png" alt="Long Rest" style={{ width: 20, height: 20, objectFit: "contain" }} />
+              <span style={{ fontSize: 11, color: "#c9d1d9" }}>Long Rest</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 11 }}>🏕</span>
+              <span style={{ fontSize: 11, color: "#c9d1d9" }}>Resting Location</span>
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Other Markings</div>
+            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>● Not Viewed (fog of war)</div>
+            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>👁 Viewed / In Progress</div>
+            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>✗ Completed</div>
+            <div style={{ fontSize: 10, color: "#c9d1d9" }}>Color stripe = Theme/Chain</div>
+          </div>
+        </div>
       )}
 
       {/* ═══════════════════════ TOAST ══════════════════════════════════════ */}

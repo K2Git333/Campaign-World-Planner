@@ -112,9 +112,6 @@ export function MapCell({
 
   const opacity = isDragSource ? 0.35 : isSearchDimmed ? 0.18 : 1;
 
-  // ── Background ─────────────────────────────────────────────────────
-  const hasImage = !!data.imageUrl;
-
   // ── "Viewed" state: image + name only, no code ─────────────────────
   const isViewed = data.explorationState === "viewed";
   const isNotViewed = data.explorationState === "not_viewed";
@@ -143,8 +140,8 @@ export function MapCell({
       style={{
         width: "100%",
         aspectRatio: "1",
-        background: hasImage ? "transparent" : pal.bg,
-        backgroundImage: hasImage ? `url(${data.imageUrl})` : "none",
+        background: pal.bg,
+        backgroundImage: "none",
         backgroundSize: "cover",
         backgroundPosition: "center",
         border: `1.5px solid ${borderColor}`,
@@ -173,17 +170,6 @@ export function MapCell({
         el.style.zIndex = "1";
       }}
     >
-      {/* Image overlay for readability */}
-      {hasImage && (
-        <div style={{
-          position: "absolute", inset: 0,
-          background: isViewed
-            ? "linear-gradient(to bottom, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.7) 100%)"
-            : "rgba(0,0,0,0.55)",
-          borderRadius: 3,
-        }} />
-      )}
-
       {/* Pulsing ring for in_progress */}
       {data.explorationState === "in_progress" && (
         <div style={{
@@ -265,24 +251,28 @@ export function MapCell({
         <div style={{
           position: "absolute",
           bottom: 2, right: 2,
-          fontSize: 9,
-          lineHeight: 1,
+          width: 24,
+          height: 24,
+          backgroundImage: "url(/assets/Short Rest.png)",
+          backgroundSize: "contain",
+          backgroundRepeat: "no-repeat",
+          backgroundPosition: "center",
           zIndex: 4,
-          textShadow: "0 0 4px rgba(255,140,0,0.8)",
         }}>
-          🔥
         </div>
       )}
       {data.restType === "long" && (
         <div style={{
           position: "absolute",
           bottom: 1, right: 1,
-          fontSize: 13,
-          lineHeight: 1,
+          width: 24,
+          height: 24,
+          backgroundImage: "url(/assets/Long Rest.png)",
+          backgroundSize: "contain",
+          backgroundRepeat: "no-repeat",
+          backgroundPosition: "center",
           zIndex: 4,
-          textShadow: "0 0 8px rgba(255,160,0,0.9), 0 0 4px rgba(255,200,0,0.6)",
         }}>
-          🔥
         </div>
       )}
 
@@ -291,10 +281,10 @@ export function MapCell({
         <div style={{ position: "relative", zIndex: 2, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
           <div style={{
             fontSize: 9, lineHeight: 1,
-            color: hasImage ? "#ddd" : pal.text,
-            opacity: hasImage ? 0.8 : 0.55,
+            color: pal.text,
+            opacity: 0.55,
             letterSpacing: "0.3px",
-            textShadow: hasImage ? "0 1px 3px rgba(0,0,0,0.9)" : "none",
+            textShadow: "none",
           }}>
             {id}
           </div>
@@ -304,11 +294,11 @@ export function MapCell({
           {/* ID label */}
           <div style={{
             fontSize: 9, lineHeight: 1,
-            color: hasImage ? "#ddd" : pal.text,
-            opacity: hasImage ? 0.8 : 0.55,
+            color: pal.text,
+            opacity: 0.55,
             marginBottom: data.name ? 2 : 0,
             letterSpacing: "0.3px",
-            textShadow: hasImage ? "0 1px 3px rgba(0,0,0,0.9)" : "none",
+            textShadow: "none",
           }}>
             {id}
           </div>
@@ -316,14 +306,14 @@ export function MapCell({
           {data.name && (
             <div style={{
               fontSize: 9, fontWeight: 700, lineHeight: 1.2,
-              color: hasImage ? "#ffffff" : pal.text,
+              color: pal.text,
               textAlign: "center",
               maxWidth: "100%",
               overflow: "hidden",
               display: "-webkit-box",
               WebkitLineClamp: 3,
               WebkitBoxOrient: "vertical",
-              textShadow: hasImage ? "0 1px 4px rgba(0,0,0,0.9)" : "none",
+              textShadow: "none",
             }}>
               {data.name}
             </div>
