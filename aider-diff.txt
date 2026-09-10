@@ -1,0 +1,1686 @@
+﻿diff --git a/src/app/App.tsx b/src/app/App.tsx
+index 28d4b204..bcda4393 100644
+--- a/src/app/App.tsx
++++ b/src/app/App.tsx
+@@ -5,14 +5,27 @@ import {
+   GRID_CELLS,
+   REGION_PALETTE,
+   initializeChains,
+-  getChains,
+-  setChains,
++  loadChains,
++  saveChains,
++  getThemeCounts,
+   Chain,
+   STORAGE_KEY,
+   buildDefaults,
++  buildBlankMap,
+   loadStore,
+   hasContent,
+   mkEmpty,
++  setChains,
++  imgDbGetAll,
++  imgDbClear,
++  migrateLegacyImages,
++  imgDbGet,
++  imgDbPut,
++  imgDbDelete,
++  StoredImage,
++  CellDef,
++  MARKER_ASSETS,
++  ensureImageField,
+ } from "./components/data";
+ import { MapCell, CornucopiaCell } from "./components/MapCell";
+ import { EditModal } from "./components/EditModal";
+@@ -22,10 +35,16 @@ type ToastState = { msg: string; kind: "ok" | "err" } | null;
+ // ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+ // CONTENT FIELDS ΓÇö all fields that get swapped between cells
+ // ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++// NOTE: `id` is deliberately excluded ΓÇö it is the map-store key / grid coordinate.
++// Swapping `id` would break the `maps[key]` Γåö `MapEntry.id` invariant, IndexedDB
++// image keys, EditModal saves, and GRID_CELLS lookups. True ID swapping requires
++// a separate architecture (planned for manual ID/region editing phase).
++// `region` IS included so Full Swap exchanges terrain/background correctly.
+ type ContentFields = Pick<
+   MapEntry,
+   "name" | "type" | "description" | "notes" | "clues" |
+-  "theme" | "explorationState" | "isRestingLocation" | "coverType"
++  "theme" | "explorationState" | "isRestingLocation" | "coverType" |
++  "region" | "restType"
+ >;
+ 
+ function extractContent(m: MapEntry): ContentFields {
+@@ -35,6 +54,8 @@ function extractContent(m: MapEntry): ContentFields {
+     theme: m.theme, explorationState: m.explorationState,
+     isRestingLocation: m.isRestingLocation,
+     coverType: m.coverType,
++    region: m.region,
++    restType: m.restType,
+   };
+ }
+ 
+@@ -64,35 +85,123 @@ const EAST_BORDER  = blendColors(REGION_PALETTE.vm.accent, REGION_PALETTE.dd.acc
+ 
+ export default function App() {
+   const [maps, setMaps] = useState<MapStore>(() => loadStore());
+-  const [editId, setEditId] = useState<string | null>(null);
+-  const [swapMode, setSwapMode] = useState(false);
+-  const [swapFirst, setSwapFirst] = useState<string | null>(null);
++  const [imageCache, setImageCache] = useState<Map<string, string>>(new Map());
++  const [imagesLoading, setImagesLoading] = useState(true);
++  const objectUrlRefs = useRef<Map<string, string>>(new Map());
++  const [editPhysicalKey, setEditPhysicalKey] = useState<string | null>(null);
++  const [sectionSwapMode, setSectionSwapMode] = useState(false);
++  const [sectionSwapSourcePhysicalKey, setSectionSwapSourcePhysicalKey] = useState<string | null>(null);
++  const [sectionSwapField, setSectionSwapField] = useState<string | null>(null);
+   const [search, setSearch] = useState("");
+   const [toast, setToast] = useState<ToastState>(null);
+-  const [dragSrc, setDragSrc] = useState<string | null>(null);
+-  const [dragOver, setDragOver] = useState<string | null>(null);
++  const [dragSrcPhysicalKey, setDragSrcPhysicalKey] = useState<string | null>(null);
++  const [dragOverPhysicalKey, setDragOverPhysicalKey] = useState<string | null>(null);
+   const [activeChainFilter, setActiveChainFilter] = useState<string | null>(null);
++  // activeChainFilter stores Theme.key, not label
+   const [newThemeName, setNewThemeName] = useState("");
+   const [newThemeColor, setNewThemeColor] = useState("#ffffff");
+   const [showMapInfo, setShowMapInfo] = useState(false);
+-  const [chains, setChainsState] = useState<Chain[]>(() => {
++  const [mode, setMode] = useState<"edit" | "view">("edit");
++  const [viewBackgroundMode, setViewBackgroundMode] = useState<"color" | "image">("color");
++  const [mapInfoPos, setMapInfoPos] = useState(() => ({
++    top: 60,
++    left: typeof window !== "undefined" ? window.innerWidth - 340 : 0,
++  }));
++  const [isDraggingMapInfo, setIsDraggingMapInfo] = useState(false);
++  const dragOffset = useRef({ x: 0, y: 0 });
++  const [themes, setThemes] = useState<Chain[]>(() => loadChains());
++  useEffect(() => {
+     initializeChains();
+-    return getChains();
+-  });
++  }, []);
++  useEffect(() => {
++    saveChains(themes);
++  }, [themes]);
+   const importRef = useRef<HTMLInputElement>(null);
+   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+ 
+   // ΓöÇΓöÇ Chain / Theme helpers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+   const updateChains = (newChains: Chain[]) => {
+-    setChainsState(newChains);
++    setThemes(newChains);
+     setChains(newChains);
+   };
+ 
+-  // ΓöÇΓöÇ Persist ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++  // ΓöÇΓöÇ Load images from IndexedDB on startup ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++  useEffect(() => {
++    let mounted = true;
++    async function loadImages() {
++      try {
++        const all = await imgDbGetAll();
++        const cache = new Map<string, string>();
++        const refs = new Map<string, string>();
++        for (const img of all) {
++          // Create object URL from stored Blob for display
++          // img.id is the MOVABLE square ID (MapEntry.id)
++          const objectUrl = URL.createObjectURL(img.blob);
++          cache.set(img.id, objectUrl);
++          refs.set(img.id, objectUrl);
++        }
++        if (mounted) {
++          setImageCache(cache);
++          objectUrlRefs.current = refs;
++          setImagesLoading(false);
++        }
++      } catch (e) {
++        console.error("[cwp] Failed to load images from IndexedDB:", e);
++        if (mounted) setImagesLoading(false);
++      }
++    }
++    loadImages();
++    return () => { mounted = false; };
++  }, []);
++
++  // ΓöÇΓöÇ Migrate legacy image data URLs from localStorage to IndexedDB ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++  useEffect(() => {
++    let mounted = true;
++    async function migrate() {
++      try {
++        const migrated = await migrateLegacyImages(maps);
++        if (migrated !== maps) {
++          if (mounted) setMaps(migrated);
++        }
++      } catch (e) {
++        console.error("[cwp] Legacy image migration failed:", e);
++      }
++    }
++    migrate();
++    return () => { mounted = false; };
++  }, [maps]);
++
++  // ΓöÇΓöÇ Persist map metadata (without images) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++  // maps is keyed by PHYSICAL CELL KEY; MapEntry.id is movable square ID
+   useEffect(() => {
+     localStorage.setItem(STORAGE_KEY, JSON.stringify(maps));
+   }, [maps]);
+ 
++  // Ensure markerConfig exists on all entries (for legacy data)
++  useEffect(() => {
++    let changed = false;
++    const updated = { ...maps };
++    for (const [key, entry] of Object.entries(maps)) {
++      if (!entry.markerConfig) {
++        updated[key] = { ...entry, markerConfig: {} };
++        changed = true;
++      }
++    }
++    if (changed) {
++      setMaps(updated);
++    }
++  }, []); // Run once on mount
++
++  // ΓöÇΓöÇ Cleanup object URLs on unmount ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++  useEffect(() => {
++    return () => {
++      for (const url of objectUrlRefs.current.values()) {
++        URL.revokeObjectURL(url);
++      }
++      objectUrlRefs.current.clear();
++    };
++  }, []);
++
+   // ΓöÇΓöÇ Toast ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+   const showToast = useCallback((msg: string, kind: "ok" | "err" = "ok") => {
+     setToast({ msg, kind });
+@@ -104,8 +213,8 @@ export default function App() {
+   useEffect(() => {
+     const h = (e: KeyboardEvent) => {
+       if (e.key === "Escape") {
+-        if (editId) return;
+-        if (swapMode) { setSwapMode(false); setSwapFirst(null); return; }
++        if (editPhysicalKey) return;
++        if (sectionSwapMode) { setSectionSwapMode(false); setSectionSwapSourcePhysicalKey(null); setSectionSwapField(null); return; }
+         if (search) { setSearch(""); return; }
+         if (activeChainFilter) { setActiveChainFilter(null); return; }
+       }
+@@ -116,53 +225,250 @@ export default function App() {
+     };
+     window.addEventListener("keydown", h);
+     return () => window.removeEventListener("keydown", h);
+-  }, [editId, swapMode, search, activeChainFilter]);
++  }, [editPhysicalKey, sectionSwapMode, search, activeChainFilter, mode]);
++
++  // ΓöÇΓöÇ Map Info drag handlers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++  useEffect(() => {
++    if (!isDraggingMapInfo) return;
++    const move = (e: MouseEvent) => {
++      setMapInfoPos({
++        top: e.clientY - dragOffset.current.y,
++        left: e.clientX - dragOffset.current.x,
++      });
++    };
++    const up = () => setIsDraggingMapInfo(false);
++    window.addEventListener("mousemove", move);
++    window.addEventListener("mouseup", up);
++    return () => {
++      window.removeEventListener("mousemove", move);
++      window.removeEventListener("mouseup", up);
++    };
++  }, [isDraggingMapInfo]);
++
++
++  // ΓöÇΓöÇ Section Swap (Full Swap: exchanges ENTIRE MapEntry including movable square ID) ΓöÇΓöÇ
++  async function doSectionSwap(sourcePhysicalKey: string, targetPhysicalKey: string) {
++    if (mode === "view" || sourcePhysicalKey === targetPhysicalKey) return;
+ 
+-  // ΓöÇΓöÇ Swap (swaps ALL content fields, preserves id + region) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+-  function doSwap(a: string, b: string) {
+     setMaps((prev) => {
+-      const ca = extractContent(prev[a]);
+-      const cb = extractContent(prev[b]);
++      const sourceEntry = prev[sourcePhysicalKey];
++      const targetEntry = prev[targetPhysicalKey];
++      if (!sourceEntry || !targetEntry) return prev;
++
++      // Swap ENTIRE MapEntry objects (including .id, .region, everything)
++      // The physical keys (sourcePhysicalKey, targetPhysicalKey) stay fixed.
++      // The MapEntry objects (with their movable .id) exchange places.
++      // markerConfig is part of MapEntry so it moves with the square automatically.
+       return {
+         ...prev,
+-        [a]: { ...prev[a], ...cb },
+-        [b]: { ...prev[b], ...ca },
++        [sourcePhysicalKey]: { ...targetEntry },
++        [targetPhysicalKey]: { ...sourceEntry },
+       };
+     });
+-    showToast(`Swapped ${a} Γçä ${b}`);
++
++    // Images in IndexedDB are keyed by MOVABLE square ID (MapEntry.id).
++    // Since the MapEntry objects (with their .id) have swapped physical positions,
++    // the images automatically follow the square identity - no IndexedDB changes needed!
++    // The imageCache/objectUrlRefs are keyed by movable square ID, so they also stay valid.
++    // We just need to trigger a re-render; the new physical cell will look up image by its new MapEntry.id.
++
++    // Get square IDs before the swap for the toast
++    const sourceSquareId = prevMapsRef.current[sourcePhysicalKey]?.id;
++    const targetSquareId = prevMapsRef.current[targetPhysicalKey]?.id;
++    showToast(`Full Swap: ${sourcePhysicalKey} (${sourceSquareId}) Γçä ${targetPhysicalKey} (${targetSquareId})`);
+   }
+ 
+-  function onCellClick(id: string) {
+-    if (swapMode) {
+-      if (!swapFirst) {
+-        setSwapFirst(id);
+-      } else {
+-        if (id === swapFirst) {
+-          showToast("Select a different map as the second target.", "err");
+-          return;
++  // Keep a ref to previous maps for toast messages in doSectionSwap
++  const prevMapsRef = useRef<MapStore>(maps);
++  useEffect(() => { prevMapsRef.current = maps; }, [maps]);
++
++  // ΓöÇΓöÇ Field-Specific Section Swap ΓöÇΓöÇ
++  async function doFieldSwap(sourcePhysicalKey: string, targetPhysicalKey: string, field: string) {
++    if (mode === "view" || sourcePhysicalKey === targetPhysicalKey) return;
++
++    // Swap the specific field in map data between the two physical cells
++    setMaps((prev) => {
++      const sourceEntry = prev[sourcePhysicalKey];
++      const targetEntry = prev[targetPhysicalKey];
++      if (!sourceEntry || !targetEntry) return prev;
++
++      return {
++        ...prev,
++        [sourcePhysicalKey]: { ...sourceEntry, [field]: targetEntry[field] },
++        [targetPhysicalKey]: { ...targetEntry, [field]: sourceEntry[field] },
++      };
++    });
++
++    // If swapping image field, also swap in IndexedDB
++    // Images are keyed by MOVABLE square ID (MapEntry.id), not physical key.
++    // So we need to swap the image blobs between the two square IDs.
++    if (field === "image") {
++      try {
++        // Get the square IDs (movable) for the two physical cells BEFORE the swap
++        const sourceSquareId = prevMapsRef.current[sourcePhysicalKey]?.id;
++        const targetSquareId = prevMapsRef.current[targetPhysicalKey]?.id;
++        
++        if (!sourceSquareId || !targetSquareId) return;
++
++        const [sourceImg, targetImg] = await Promise.all([
++          imgDbGet(sourceSquareId),
++          imgDbGet(targetSquareId),
++        ]);
++
++        if (sourceImg || targetImg) {
++          if (sourceImg && targetImg) {
++            // Both exist - swap sequentially to avoid concurrent readwrite transactions
++            await imgDbPut({ ...sourceImg, id: targetSquareId, updatedAt: Date.now() });
++            await imgDbPut({ ...targetImg, id: sourceSquareId, updatedAt: Date.now() });
++          } else if (sourceImg) {
++            // Only source has image - move to target square ID
++            await imgDbPut({ ...sourceImg, id: targetSquareId, updatedAt: Date.now() });
++            await imgDbDelete(sourceSquareId);
++          } else if (targetImg) {
++            // Only target has image - move to source square ID
++            await imgDbPut({ ...targetImg, id: sourceSquareId, updatedAt: Date.now() });
++            await imgDbDelete(targetSquareId);
++          }
++
++          // Update object URL cache ΓÇö keyed by movable square ID
++          const sourceUrl = objectUrlRefs.current.get(sourceSquareId);
++          const targetUrl = objectUrlRefs.current.get(targetSquareId);
++          setImageCache((prevCache) => {
++            const next = new Map(prevCache);
++            if (sourceUrl) {
++              next.set(targetSquareId, sourceUrl);
++            } else {
++              next.delete(targetSquareId);
++            }
++            if (targetUrl) {
++              next.set(sourceSquareId, targetUrl);
++            } else {
++              next.delete(sourceSquareId);
++            }
++            return next;
++          });
++          // Update refs
++          if (sourceUrl) {
++            objectUrlRefs.current.set(targetSquareId, sourceUrl);
++          } else {
++            objectUrlRefs.current.delete(targetSquareId);
++          }
++          if (targetUrl) {
++            objectUrlRefs.current.set(sourceSquareId, targetUrl);
++          } else {
++            objectUrlRefs.current.delete(sourceSquareId);
++          }
+         }
+-        doSwap(swapFirst, id);
+-        setSwapMode(false);
+-        setSwapFirst(null);
++      } catch (e) {
++        console.error("[cwp] Field swap image error:", e);
++        showToast("Data swapped but image swap failed.", "err");
++        return;
+       }
+-    } else {
+-      setEditId(id);
+     }
++
++    // If swapping markerConfig field, it's part of MapEntry so it swaps automatically
++    // No IndexedDB changes needed since markerConfig is stored in localStorage with the map
++
++    const fieldLabel = field === "image" ? "Attached Image" : field === "notes" ? "DM Notes" : field === "markerConfig" ? "Marker Config" : field;
++    showToast(`Swapped ${fieldLabel}: ${sourcePhysicalKey} Γçä ${targetPhysicalKey}`);
++  }
++
++  // ΓöÇΓöÇ Copy Square ΓöÇΓöÇ
++  async function doCopySquare(sourcePhysicalKey: string, destPhysicalKey: string) {
++    if (mode === "view" || sourcePhysicalKey === destPhysicalKey) return;
++
++    const sourceEntry = maps[sourcePhysicalKey];
++    const destEntry = maps[destPhysicalKey];
++    if (!sourceEntry || !destEntry) return;
++
++    // Create copied entry with destination's physical key as its new movable ID
++    // This ensures unique IndexedDB key and follows mkEmpty semantics
++    const copiedEntry: MapEntry = {
++      ...sourceEntry,
++      id: destPhysicalKey,  // New movable ID = destination physical key
++      // image field stays empty (actual image in IndexedDB)
++    };
++
++    // Duplicate image in IndexedDB if source has one
++    let newObjectUrl: string | null = null;
++    try {
++      const sourceImg = await imgDbGet(sourceEntry.id);
++      if (sourceImg) {
++        // Store copy with destination's new movable ID
++        const copiedImg: StoredImage = {
++          id: destPhysicalKey,
++          blob: sourceImg.blob,
++          mimeType: sourceImg.mimeType,
++          size: sourceImg.size,
++          updatedAt: Date.now(),
++        };
++        await imgDbPut(copiedImg);
++        // Create object URL for immediate display
++        newObjectUrl = URL.createObjectURL(sourceImg.blob);
++      }
++    } catch (e) {
++      console.error("[cwp] Copy square image error:", e);
++      showToast("Content copied but image copy failed.", "err");
++    }
++
++    // Update maps state
++    setMaps((prev) => ({
++      ...prev,
++      [destPhysicalKey]: copiedEntry,
++    }));
++
++    // Update image cache if image was copied
++    if (newObjectUrl) {
++      setImageCache((prev) => new Map(prev).set(destPhysicalKey, newObjectUrl!));
++      objectUrlRefs.current.set(destPhysicalKey, newObjectUrl);
++    }
++
++    showToast(`Copied ${sourcePhysicalKey} (${sourceEntry.id}) ΓåÆ ${destPhysicalKey} (new ID: ${destPhysicalKey})`);
++  }
++
++  function onCellClick(physicalKey: string) {
++    if (mode === "view") return;
++    if (sectionSwapMode && sectionSwapField) {
++      if (sectionSwapSourcePhysicalKey && sectionSwapSourcePhysicalKey !== physicalKey) {
++        doFieldSwap(sectionSwapSourcePhysicalKey, physicalKey, sectionSwapField);
++      } else if (sectionSwapSourcePhysicalKey === physicalKey) {
++        showToast("Select a different map as the target.", "err");
++        return;
++      }
++      setSectionSwapMode(false);
++      setSectionSwapSourcePhysicalKey(null);
++      setSectionSwapField(null);
++      return;
++    }
++    if (sectionSwapMode) {
++      if (sectionSwapSourcePhysicalKey && sectionSwapSourcePhysicalKey !== physicalKey) {
++        doSectionSwap(sectionSwapSourcePhysicalKey, physicalKey);
++      } else if (sectionSwapSourcePhysicalKey === physicalKey) {
++        showToast("Select a different map as the target.", "err");
++        return;
++      }
++      setSectionSwapMode(false);
++      setSectionSwapSourcePhysicalKey(null);
++      return;
++    }
++    setEditPhysicalKey(physicalKey);
+   }
+ 
+   // ΓöÇΓöÇ Search / filter ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+   const q = search.toLowerCase().trim();
+ 
+-  function isMatch(id: string): boolean {
+-    const m = maps[id];
++  function isMatch(physicalKey: string): boolean {
++    const m = maps[physicalKey];
+     if (!m) return false;
+     if (activeChainFilter) {
+-      const chain = chains.find((c) => c.label === activeChainFilter);
+-      return !!chain?.ids.includes(id);
++      const theme = themes.find((t) => t.key === activeChainFilter);
++      if (!theme) return false;
++      return m.theme === theme.key;
+     }
+     if (!q) return false;
++    // Search matches against movable square ID (m.id) and content
+     return (
+-      id.toLowerCase().includes(q) ||
++      m.id.toLowerCase().includes(q) ||
+       m.name.toLowerCase().includes(q) ||
+       m.description.toLowerCase().includes(q) ||
+       m.notes.toLowerCase().includes(q) ||
+@@ -173,12 +479,13 @@ export default function App() {
+   }
+ 
+   const isFiltering = !!q || !!activeChainFilter;
+-  const matchIds = isFiltering
++  const matchPhysicalKeys = isFiltering
+     ? GRID_CELLS.filter((c) => c.id && isMatch(c.id)).map((c) => c.id!)
+     : [];
+ 
+   // ΓöÇΓöÇ Export / Import ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+   function exportJSON() {
++    // Export includes physical cell keys and movable square IDs (MapEntry.id)
+     const blob = new Blob([JSON.stringify(maps, null, 2)], { type: "application/json" });
+     const a = document.createElement("a");
+     a.href = URL.createObjectURL(blob);
+@@ -197,9 +504,14 @@ export default function App() {
+         const imported: MapStore = JSON.parse(ev.target?.result as string);
+         const defaults = buildDefaults();
+         const merged: MapStore = { ...defaults };
+-        for (const [id, entry] of Object.entries(imported)) {
+-          if (merged[id]) merged[id] = { ...merged[id], ...entry };
+-          else merged[id] = entry;
++        // Imported keys are physical cell keys; MapEntry.id is movable square ID
++        for (const [physicalKey, entry] of Object.entries(imported)) {
++          if (merged[physicalKey]) {
++            merged[physicalKey] = { ...merged[physicalKey], ...entry };
++          } else {
++            // Unknown physical key - preserve it with its movable square ID
++            merged[physicalKey] = ensureImageField(entry, physicalKey);
++          }
+         }
+         setMaps(merged);
+         showToast("Import successful.");
+@@ -213,6 +525,20 @@ export default function App() {
+ 
+   const totalFilled = Object.values(maps).filter(hasContent).length;
+   const totalMaps = Object.keys(maps).length;
++  const themeCounts = getThemeCounts(maps);
++
++  // Build copy target options for EditModal
++  const copyTargetOptions = GRID_CELLS
++    .filter((c) => c.id && c.id !== editPhysicalKey)
++    .map((c) => {
++      const targetMap = c.id ? maps[c.id] : null;
++      return {
++        physicalKey: c.id!,
++        region: c.region,
++        name: targetMap?.name ?? "",
++        movableId: targetMap?.id ?? "",
++      };
++    });
+ 
+   // ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+   // RENDER
+@@ -274,26 +600,41 @@ export default function App() {
+         </div>
+         {isFiltering && (
+           <span style={{ fontSize: 11, color: "#4b5568", whiteSpace: "nowrap" }}>
+-            {matchIds.length} match{matchIds.length !== 1 ? "es" : ""}
++            {matchPhysicalKeys.length} match{matchPhysicalKeys.length !== 1 ? "es" : ""}
+           </span>
+         )}
+ 
+         {/* Toolbar */}
+         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginLeft: "auto" }}>
+-          <HdrBtn onClick={() => { setSwapMode(s => !s); setSwapFirst(null); }} active={swapMode}
+-            title="Manual swap mode ΓÇö select two maps to swap their contents">
+-            Γçä Swap Mode
+-          </HdrBtn>
+           <HdrBtn onClick={exportJSON} variant="green">Γ¼ç Export</HdrBtn>
+           <HdrBtn onClick={() => importRef.current?.click()}>Γ¼å Import</HdrBtn>
+           <input ref={importRef} type="file" accept=".json" style={{ display: "none" }} onChange={handleImport} />
+           <HdrBtn variant="red" onClick={() => {
+-            if (confirm("Reset ALL map data to defaults? This cannot be undone.")) {
++            if (confirm("Reset ALL map data? This clears every square and all attached images. This cannot be undone.")) {
+               localStorage.removeItem(STORAGE_KEY);
+-              setMaps(buildDefaults());
+-              showToast("Data reset to defaults.");
++              imgDbClear();
++              setMaps(buildBlankMap());
++              setImageCache(new Map());
++              objectUrlRefs.current.clear();
++              showToast("All map data cleared.");
+             }
+           }}>Γå║ Reset</HdrBtn>
++          <HdrBtn
++            onClick={() => setMode(m => m === "edit" ? "view" : "edit")}
++            active={mode === "view"}
++            title={mode === "edit" ? "Switch to View Mode (read-only)" : "Switch to Edit Mode"}
++          >
++            {mode === "edit" ? "Γ£Ä Edit Mode" : "≡ƒæü View Mode"}
++          </HdrBtn>
++          {mode === "view" && (
++            <HdrBtn
++              onClick={() => setViewBackgroundMode(b => b === "color" ? "image" : "color")}
++              active={viewBackgroundMode === "image"}
++              title={`View background: ${viewBackgroundMode === "color" ? "Image" : "Color"}`}
++            >
++              {viewBackgroundMode === "color" ? "≡ƒû╝ Image" : "≡ƒÄ¿ Color"}
++            </HdrBtn>
++          )}
+         </div>
+       </header>
+ 
+@@ -307,11 +648,11 @@ export default function App() {
+           Themes
+         </span>
+         {/* Existing themes */}
+-        {chains.map((chain) => {
+-          const active = activeChainFilter === chain.label;
++        {themes.map((chain) => {
++          const active = activeChainFilter === chain.key;
+           return (
+-            <button key={chain.label}
+-              onClick={() => { setActiveChainFilter(active ? null : chain.label); setSearch(""); }}
++            <button key={chain.key}
++              onClick={() => { setActiveChainFilter(active ? null : chain.key); setSearch(""); }}
+               style={{
+                 background: active ? `${chain.color}22` : "transparent",
+                 border: `1px solid ${active ? chain.color : chain.color + "44"}`,
+@@ -320,8 +661,7 @@ export default function App() {
+                 cursor: "pointer", fontFamily: "inherit",
+                 display: "flex", alignItems: "center", gap: 5, transition: "all 0.15s",
+               }}>
+-              <span style={{ width: 7, height: 7, borderRadius: "50%", background: chain.color, display: "inline-block", flexShrink: 0 }} />
+-              {chain.label} ({chain.ids.length})
++              {chain.label} ({themeCounts[chain.key] || 0})
+             </button>
+           );
+         })}
+@@ -347,13 +687,14 @@ export default function App() {
+             onClick={() => {
+               const name = newThemeName.trim();
+               if (!name) return;
+-              const exists = chains.some(c => c.label === name);
++              const key = name.toLowerCase().trim().replace(/\s+/g, "_");
++              const exists = themes.some(c => c.key === key);
+               if (exists) {
+-                showToast(`Theme "${name}" already exists.`, "err");
++                showToast(`Theme with key "${key}" already exists.`, "err");
+                 return;
+               }
+-              const newChain = { label: name, color: newThemeColor, ids: [] };
+-              updateChains([...chains, newChain]);
++              const newChain = { label: name, color: newThemeColor, ids: [], key, outlineVisible: true };
++              updateChains([...themes, newChain]);
+               setNewThemeName("");
+               setNewThemeColor("#ffffff");
+               showToast(`Theme "${name}" added.`);
+@@ -399,8 +740,9 @@ export default function App() {
+         </div>
+       </div>
+ 
+-      {/* ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ SWAP BAR ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ */}
+-      {swapMode && (
++
++      {/* ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ FULL SWAP BAR ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ */}
++      {sectionSwapMode && sectionSwapSourcePhysicalKey && !sectionSwapField && (
+         <div style={{
+           background: "#1a1500", border: "1px solid #f0c04055",
+           borderLeft: "3px solid #f0c040", padding: "8px 20px",
+@@ -409,12 +751,26 @@ export default function App() {
+         }}>
+           <span style={{ fontSize: 16 }}>Γçä</span>
+           <span style={{ flex: 1 }}>
+-            {!swapFirst
+-              ? "SWAP MODE ΓÇö Click the FIRST map to swap."
+-              : <><strong>First:</strong> {swapFirst}. Now click the SECOND map.</>
+-            }
++            FULL SWAP ΓÇö Click target map to swap with <strong>{sectionSwapSourcePhysicalKey}</strong> (square ID: <strong>{maps[sectionSwapSourcePhysicalKey]?.id}</strong>).
+           </span>
+-          <button onClick={() => { setSwapMode(false); setSwapFirst(null); }}
++          <button onClick={() => { setSectionSwapMode(false); setSectionSwapSourcePhysicalKey(null); }}
++            style={{ background: "transparent", border: "1px solid #f0c04055", color: "#f0c040", padding: "3px 10px", borderRadius: 5, cursor: "pointer", fontSize: 11, fontFamily: "inherit" }}>
++            Cancel (Esc)
++          </button>
++        </div>
++      )}
++      {sectionSwapMode && sectionSwapSourcePhysicalKey && sectionSwapField && (
++        <div style={{
++          background: "#1a1500", border: "1px solid #f0c04055",
++          borderLeft: "3px solid #f0c040", padding: "8px 20px",
++          display: "flex", alignItems: "center", gap: 12,
++          fontSize: 12, color: "#f0c040",
++        }}>
++          <span style={{ fontSize: 16 }}>Γçä</span>
++          <span style={{ flex: 1 }}>
++            FIELD SWAP ({sectionSwapField === "image" ? "Attached Image" : sectionSwapField === "notes" ? "DM Notes" : sectionSwapField}) ΓÇö Click target map to swap with <strong>{sectionSwapSourcePhysicalKey}</strong>.
++          </span>
++          <button onClick={() => { setSectionSwapMode(false); setSectionSwapSourcePhysicalKey(null); setSectionSwapField(null); }}
+             style={{ background: "transparent", border: "1px solid #f0c04055", color: "#f0c040", padding: "3px 10px", borderRadius: 5, cursor: "pointer", fontSize: 11, fontFamily: "inherit" }}>
+             Cancel (Esc)
+           </button>
+@@ -448,34 +804,43 @@ export default function App() {
+               // Corner: Cornucopia landmark
+               if (!cell.id) return <CornucopiaCell key={idx} onClick={() => {}} />;
+ 
+-              const id = cell.id;
+-              const data = maps[id] ?? mkEmpty(id, cell.region);
+-              const matched = isFiltering ? matchIds.includes(id) : false;
++              const physicalKey = cell.id;
++              const data = maps[physicalKey] ?? mkEmpty(physicalKey, cell.region);
++              const matched = isFiltering ? matchPhysicalKeys.includes(physicalKey) : false;
+               const dimmed = isFiltering && !matched;
+ 
++              // Images are keyed by MOVABLE square ID (data.id)
++              const imageUrl = imageCache.get(data.id) ?? null;
++
+               return (
+                 <MapCell
+-                  key={id}
+-                  id={id}
++                  key={physicalKey}
++                  id={physicalKey}
+                   cssBase={cell.cssBase}
+                   data={data}
+-                  isSwapFirst={swapMode && swapFirst === id}
++                  imageUrl={imageUrl}
++                  isSwapFirst={sectionSwapMode && sectionSwapSourcePhysicalKey === physicalKey}
+                   isSwapSecond={false}
+-                  isDragOver={dragOver === id}
+-                  isDragSource={dragSrc === id}
++                  isDragOver={dragOverPhysicalKey === physicalKey}
++                  isDragSource={dragSrcPhysicalKey === physicalKey}
+                   isSearchMatch={matched}
+                   isSearchDimmed={dimmed}
+-                  onClick={() => onCellClick(id)}
+-                  onDragStart={() => setDragSrc(id)}
+-                  onDragEnd={() => { setDragSrc(null); setDragOver(null); }}
+-                  onDragOver={(e) => { e.preventDefault(); setDragOver(id); }}
+-                  onDragLeave={() => setDragOver(d => d === id ? null : d)}
++                  themeOutlineVisible={themes.find(t => t.key === data.theme)?.outlineVisible ?? true}
++                  onClick={() => onCellClick(physicalKey)}
++                  onDragStart={() => { if (mode === "edit") setDragSrcPhysicalKey(physicalKey); }}
++                  onDragEnd={() => { setDragSrcPhysicalKey(null); setDragOverPhysicalKey(null); }}
++                  onDragOver={(e) => { if (mode === "edit") { e.preventDefault(); setDragOverPhysicalKey(physicalKey); } }}
++                  onDragLeave={() => setDragOverPhysicalKey(d => d === physicalKey ? null : d)}
+                   onDrop={(e) => {
+-                    e.preventDefault();
+-                    if (dragSrc && dragSrc !== id) doSwap(dragSrc, id);
+-                    setDragSrc(null);
+-                    setDragOver(null);
++                    if (mode === "edit") {
++                      e.preventDefault();
++                      if (dragSrcPhysicalKey && dragSrcPhysicalKey !== physicalKey) doSectionSwap(dragSrcPhysicalKey, physicalKey);
++                      setDragSrcPhysicalKey(null);
++                      setDragOverPhysicalKey(null);
++                    }
+                   }}
++                  mode={mode}
++                  viewBackgroundMode={viewBackgroundMode}
+                 />
+               );
+             })}
+@@ -494,22 +859,60 @@ export default function App() {
+       </div>
+ 
+       {/* ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ EDIT MODAL ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ */}
+-      {editId && maps[editId] && (
++      {editPhysicalKey && maps[editPhysicalKey] && (
+         <EditModal
+-          map={maps[editId]}
++          map={maps[editPhysicalKey]}
++          themes={themes}
++          imageUrl={imageCache.get(maps[editPhysicalKey].id) ?? null}
++          physicalKey={editPhysicalKey}
+           onSave={(updated) => {
+-            setMaps(prev => ({ ...prev, [updated.id]: updated }));
+-            setEditId(null);
++            // Save to the PHYSICAL CELL KEY, not updated.id (movable square ID)
++            setMaps(prev => ({ ...prev, [editPhysicalKey]: updated }));
++            setEditPhysicalKey(null);
+             showToast("Map saved.");
+           }}
+-          onClose={() => setEditId(null)}
++          onClose={() => setEditPhysicalKey(null)}
++          onActivateFieldSwap={(sourcePhysicalKey, field) => {
++            setEditPhysicalKey(null);
++            setSectionSwapSourcePhysicalKey(sourcePhysicalKey);
++            setSectionSwapField(field);
++            setSectionSwapMode(true);
++          }}
++          onActivateSectionSwap={(sourcePhysicalKey) => {
++            setEditPhysicalKey(null);
++            setSectionSwapSourcePhysicalKey(sourcePhysicalKey);
++            setSectionSwapField(null);
++            setSectionSwapMode(true);
++          }}
++          onCopySquare={doCopySquare}
++          copyTargetOptions={copyTargetOptions}
++          onImageSaved={(squareId, objectUrl) => {
++            // squareId is the MOVABLE square ID (MapEntry.id)
++            setImageCache(prev => new Map(prev).set(squareId, objectUrl));
++            objectUrlRefs.current.set(squareId, objectUrl);
++          }}
++          onImageRemoved={(squareId) => {
++            // Revoke the old object URL
++            const oldUrl = objectUrlRefs.current.get(squareId);
++            if (oldUrl) {
++              URL.revokeObjectURL(oldUrl);
++              objectUrlRefs.current.delete(squareId);
++            }
++            setImageCache(prev => {
++              const next = new Map(prev);
++              next.delete(squareId);
++              return next;
++            });
++          }}
+         />
+       )}
+ 
+       {/* ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ MAP INFO PANEL ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ */}
+       {showMapInfo && (
+         <div style={{
+-          position: "fixed", top: 60, right: 20,
++          position: "fixed",
++          top: mapInfoPos.top,
++          left: mapInfoPos.left,
+           background: "#0e1117",
+           border: "1px solid #1e2535",
+           borderRadius: 10,
+@@ -519,52 +922,79 @@ export default function App() {
+           maxWidth: 320,
+           boxShadow: "0 8px 32px rgba(0,0,0,0.6)",
+         }}>
+-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, borderBottom: "1px solid #1e2535", paddingBottom: 8 }}>
++          <div
++            onMouseDown={(e) => {
++              dragOffset.current = { x: e.clientX - mapInfoPos.left, y: e.clientY - mapInfoPos.top };
++              setIsDraggingMapInfo(true);
++            }}
++            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, borderBottom: "1px solid #1e2535", paddingBottom: 8, cursor: "grab" }}>
+             <span style={{ fontSize: 12, fontWeight: 700, color: "#e2e8f0" }}>Map Information</span>
+-            <button onClick={() => setShowMapInfo(false)} style={{ background: "none", border: "none", color: "#555", cursor: "pointer", fontSize: 16 }}>Γ£ò</button>
++            <button
++              onMouseDown={(e) => e.stopPropagation()}
++              onClick={() => setShowMapInfo(false)}
++              style={{ background: "none", border: "none", color: "#555", cursor: "pointer", fontSize: 16 }}>
++              Γ£ò
++            </button>
+           </div>
+ 
+           <div style={{ marginBottom: 12 }}>
+             <div style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Themes & Colors</div>
+-            {chains.map((chain) => (
+-              <div key={chain.label} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
++            {themes.filter((chain) => (themeCounts[chain.key] || 0) > 0).map((chain) => (
++              <div key={chain.key} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                 <input
+                   type="color"
+                   value={chain.color}
+                   onChange={(e) => {
+-                    const updated = chains.map(c => c.label === chain.label ? { ...c, color: e.target.value } : c);
++                    const updated = themes.map(c => c.key === chain.key ? { ...c, color: e.target.value } : c);
+                     updateChains(updated);
+                   }}
+                   style={{ width: 20, height: 20, padding: 0, border: "none", cursor: "pointer" }}
+                 />
+                 <span style={{ fontSize: 11, color: "#c9d1d9" }}>{chain.label}</span>
+-                <span style={{ fontSize: 10, color: "#3d4455", marginLeft: "auto" }}>({chain.ids.length} cells)</span>
++                <button
++                  onClick={() => {
++                    const updated = themes.map(c => c.key === chain.key ? { ...c, outlineVisible: !c.outlineVisible } : c);
++                    setThemes(updated);
++                  }}
++                  style={{
++                    background: chain.outlineVisible ? "#14532d" : "#3d4455",
++                    border: "1px solid #1e2535",
++                    color: "#c9d1d9",
++                    padding: "2px 8px",
++                    borderRadius: 4,
++                    cursor: "pointer",
++                    fontSize: 10,
++                    fontFamily: "inherit",
++                    marginLeft: "auto",
++                  }}>
++                  {chain.outlineVisible ? "ON" : "OFF"}
++                </button>
++                <span style={{ fontSize: 10, color: "#3d4455", marginLeft: 8 }}>({themeCounts[chain.key] || 0} cells)</span>
+               </div>
+             ))}
+           </div>
+ 
+-          <div style={{ marginBottom: 12 }}>
+-            <div style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Rest Markings</div>
+-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+-              <img src="/assets/Short Rest.png" alt="Short Rest" style={{ width: 20, height: 20, objectFit: "contain" }} />
+-              <span style={{ fontSize: 11, color: "#c9d1d9" }}>Short Rest</span>
+-            </div>
+-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+-              <img src="/assets/Long Rest.png" alt="Long Rest" style={{ width: 20, height: 20, objectFit: "contain" }} />
+-              <span style={{ fontSize: 11, color: "#c9d1d9" }}>Long Rest</span>
++          <div>
++            <div style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Markings</div>
++            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>No Marker = Not Viewed</div>
++            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3, display: "flex", alignItems: "center", gap: 6 }}>
++              <img src={MARKER_ASSETS.viewed} alt="Viewed" style={{ width: 14, height: 14 }} />
++              <span>Viewed</span>
+             </div>
+-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+-              <span style={{ fontSize: 11 }}>≡ƒÅò</span>
+-              <span style={{ fontSize: 11, color: "#c9d1d9" }}>Resting Location</span>
++            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3, display: "flex", alignItems: "center", gap: 6 }}>
++              <img src={MARKER_ASSETS.inProgress} alt="In Progress" style={{ width: 14, height: 14 }} />
++              <span>In Progress</span>
+             </div>
+-          </div>
+-
+-          <div>
+-            <div style={{ fontSize: 10, color: "#2e3447", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Other Markings</div>
+-            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>ΓùÅ Not Viewed (fog of war)</div>
+-            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>≡ƒæü Viewed / In Progress</div>
+             <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>Γ£ù Completed</div>
+-            <div style={{ fontSize: 10, color: "#c9d1d9" }}>Color stripe = Theme/Chain</div>
++            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3 }}>≡ƒÅò Resting Location</div>
++            <div style={{ fontSize: 10, color: "#c9d1d9", marginBottom: 3, display: "flex", alignItems: "center", gap: 6 }}>
++              <img src={MARKER_ASSETS.shortRest} alt="Short Rest" style={{ width: 14, height: 14 }} />
++              <span>Short Rest</span>
++            </div>
++            <div style={{ fontSize: 10, color: "#c9d1d9", display: "flex", alignItems: "center", gap: 6 }}>
++              <img src={MARKER_ASSETS.longRest} alt="Long Rest" style={{ width: 14, height: 14 }} />
++              <span>Long Rest</span>
++            </div>
+           </div>
+         </div>
+       )}
+@@ -609,22 +1039,24 @@ export default function App() {
+ // ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+ 
+ function HdrBtn({
+-  children, onClick, variant, active, title,
++  children, onClick, variant, active, title, disabled,
+ }: {
+   children: React.ReactNode;
+   onClick?: () => void;
+   variant?: "green" | "red";
+   active?: boolean;
+   title?: string;
++  disabled?: boolean;
+ }) {
+   const bg     = active ? "#c0800022" : variant === "green" ? "#14532d22" : variant === "red" ? "#7f1d1d22" : "transparent";
+   const border = active ? "#f0c040"   : variant === "green" ? "#22a84a55" : variant === "red" ? "#dc262655" : "#1e2535";
+   const color  = active ? "#f0c040"   : variant === "green" ? "#4ade80"   : variant === "red" ? "#f87171"   : "#8b949e";
+   return (
+-    <button onClick={onClick} title={title} style={{
+-      background: bg, border: `1px solid ${border}`, color,
+-      padding: "5px 12px", borderRadius: 6, cursor: "pointer",
++    <button onClick={onClick} title={title} disabled={disabled} style={{
++      background: bg, border: `1px solid ${border}`, color: disabled ? "#3d4455" : color,
++      padding: "5px 12px", borderRadius: 6, cursor: disabled ? "not-allowed" : "pointer",
+       fontSize: 12, whiteSpace: "nowrap", transition: "all 0.15s",
++      opacity: disabled ? 0.5 : 1,
+     }}>
+       {children}
+     </button>
+diff --git a/src/app/components/EditModal.tsx b/src/app/components/EditModal.tsx
+index ace654e7..914c7cfe 100644
+--- a/src/app/components/EditModal.tsx
++++ b/src/app/components/EditModal.tsx
+@@ -6,14 +6,228 @@ import {
+   EXPLORATION_DEFS,
+   ExplorationState,
+   CoverType,
+-  chainFor,
++  Chain,
+   mkEmpty,
++  chainFor,
++  imgDbPut,
++  imgDbDelete,
++  StoredImage,
++  MarkerConfig,
++  MarkerPosition,
++  getMarkerPosition,
+ } from "./data";
+ 
++// ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++// MarkerControls ΓÇö inline component for marker size/position sliders + numeric inputs
++// ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++function MarkerControls({
++  markerType,
++  pos,
++  draftConfig,
++  onSizeChange,
++  onXChange,
++  onYChange,
++}: {
++  markerType: string;
++  pos: MarkerPosition;
++  draftConfig: MarkerPosition | undefined;
++  onSizeChange: (v: number) => void;
++  onXChange: (v: number) => void;
++  onYChange: (v: number) => void;
++}) {
++  const currentSize = draftConfig?.size ?? pos.size;
++  const currentX = draftConfig?.x ?? pos.x;
++  const currentY = draftConfig?.y ?? pos.y;
++
++  // Local string state for numeric inputs while typing
++  const [sizeInput, setSizeInput] = useState(() => currentSize.toFixed(2));
++  const [xInput, setXInput] = useState(() => currentX.toFixed(2));
++  const [yInput, setYInput] = useState(() => currentY.toFixed(2));
++
++  // Sync local input state when slider values change (from parent)
++  useEffect(() => {
++    setSizeInput(currentSize.toFixed(2));
++  }, [currentSize]);
++  useEffect(() => {
++    setXInput(currentX.toFixed(2));
++  }, [currentX]);
++  useEffect(() => {
++    setYInput(currentY.toFixed(2));
++  }, [currentY]);
++
++  const handleSizeBlur = () => {
++    const val = parseFloat(sizeInput);
++    if (!isNaN(val) && isFinite(val)) {
++      const clamped = Math.max(0.05, Math.min(0.5, val));
++      onSizeChange(clamped);
++      setSizeInput(clamped.toFixed(2));
++    } else {
++      setSizeInput(currentSize.toFixed(2));
++    }
++  };
++
++  const handleXBlur = () => {
++    const val = parseFloat(xInput);
++    if (!isNaN(val) && isFinite(val)) {
++      const clamped = Math.max(0, Math.min(1, val));
++      onXChange(clamped);
++      setXInput(clamped.toFixed(2));
++    } else {
++      setXInput(currentX.toFixed(2));
++    }
++  };
++
++  const handleYBlur = () => {
++    const val = parseFloat(yInput);
++    if (!isNaN(val) && isFinite(val)) {
++      const clamped = Math.max(0, Math.min(1, val));
++      onYChange(clamped);
++      setYInput(clamped.toFixed(2));
++    } else {
++      setYInput(currentY.toFixed(2));
++    }
++  };
++
++  const handleSizeKeyDown = (e: React.KeyboardEvent) => {
++    if (e.key === "Enter") {
++      handleSizeBlur();
++    }
++  };
++
++  const handleXKeyDown = (e: React.KeyboardEvent) => {
++    if (e.key === "Enter") {
++      handleXBlur();
++    }
++  };
++
++  const handleYKeyDown = (e: React.KeyboardEvent) => {
++    if (e.key === "Enter") {
++      handleYBlur();
++    }
++  };
++
++  return (
++    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
++      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
++        <label style={{ fontSize: 11, color: "#8b949e", minWidth: 40 }}>Size</label>
++        <input
++          type="range"
++          min="0.05"
++          max="0.5"
++          step="0.01"
++          value={currentSize}
++          onChange={(e) => onSizeChange(parseFloat(e.target.value))}
++          style={{ flex: 1, accentColor: "#a3e635" }}
++        />
++        <input
++          type="number"
++          min="0.05"
++          max="0.5"
++          step="0.01"
++          value={sizeInput}
++          onChange={(e) => setSizeInput(e.target.value)}
++          onBlur={handleSizeBlur}
++          onKeyDown={handleSizeKeyDown}
++          style={{
++            width: 60,
++            padding: "2px 6px",
++            fontSize: 11,
++            background: "#080a0e",
++            border: "1px solid #1e2535",
++            color: "#c9d1d9",
++            borderRadius: 4,
++            textAlign: "right",
++          }}
++        />
++      </div>
++      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
++        <label style={{ fontSize: 11, color: "#8b949e", minWidth: 40 }}>X</label>
++        <input
++          type="range"
++          min="0"
++          max="1"
++          step="0.01"
++          value={currentX}
++          onChange={(e) => onXChange(parseFloat(e.target.value))}
++          style={{ flex: 1, accentColor: "#a3e635" }}
++        />
++        <input
++          type="number"
++          min="0"
++          max="1"
++          step="0.01"
++          value={xInput}
++          onChange={(e) => setXInput(e.target.value)}
++          onBlur={handleXBlur}
++          onKeyDown={handleXKeyDown}
++          style={{
++            width: 60,
++            padding: "2px 6px",
++            fontSize: 11,
++            background: "#080a0e",
++            border: "1px solid #1e2535",
++            color: "#c9d1d9",
++            borderRadius: 4,
++            textAlign: "right",
++          }}
++        />
++      </div>
++      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
++        <label style={{ fontSize: 11, color: "#8b949e", minWidth: 40 }}>Y</label>
++        <input
++          type="range"
++          min="0"
++          max="1"
++          step="0.01"
++          value={currentY}
++          onChange={(e) => onYChange(parseFloat(e.target.value))}
++          style={{ flex: 1, accentColor: "#a3e635" }}
++        />
++        <input
++          type="number"
++          min="0"
++          max="1"
++          step="0.01"
++          value={yInput}
++          onChange={(e) => setYInput(e.target.value)}
++          onBlur={handleYBlur}
++          onKeyDown={handleYKeyDown}
++          style={{
++            width: 60,
++            padding: "2px 6px",
++            fontSize: 11,
++            background: "#080a0e",
++            border: "1px solid #1e2535",
++            color: "#c9d1d9",
++            borderRadius: 4,
++            textAlign: "right",
++          }}
++        />
++      </div>
++    </div>
++  );
++}
++
++interface CopyTargetOption {
++  physicalKey: string;
++  region: string;
++  name: string;
++  movableId: string;
++}
++
+ interface Props {
+   map: MapEntry;
+-  onSave: (m: MapEntry) => void;
++  themes: Chain[];
++  onSave: (updated: MapEntry) => void;
+   onClose: () => void;
++  onActivateSectionSwap: (sourcePhysicalKey: string) => void;
++  onActivateFieldSwap: (sourcePhysicalKey: string, field: string) => void;
++  onCopySquare: (sourcePhysicalKey: string, destPhysicalKey: string) => Promise<void>;
++  copyTargetOptions: CopyTargetOption[];
++  imageUrl: string | null;
++  onImageSaved: (squareId: string, dataUrl: string) => void;
++  onImageRemoved: (squareId: string) => void;
++  physicalKey: string; // The stable physical cell key
+ }
+ 
+ const COVER_OPTIONS: { value: CoverType; label: string }[] = [
+@@ -22,20 +236,28 @@ const COVER_OPTIONS: { value: CoverType; label: string }[] = [
+   { value: "three_quarters", label: "┬╛ Cover"   },
+ ];
+ 
+-export function EditModal({ map, onSave, onClose }: Props) {
++export function EditModal({ map, themes, onSave, onClose, onActivateSectionSwap, onActivateFieldSwap, onCopySquare, copyTargetOptions, imageUrl, onImageSaved, onImageRemoved, physicalKey }: Props) {
+   const [draft, setDraft] = useState<MapEntry>({ ...map });
++  const [markerConfigDraft, setMarkerConfigDraft] = useState<MarkerConfig>({ ...(map.markerConfig ?? {}) });
++  const [showCopyTargetSelector, setShowCopyTargetSelector] = useState(false);
+   const nameRef = useRef<HTMLInputElement>(null);
+ 
+   useEffect(() => { nameRef.current?.focus(); }, []);
+ 
+   useEffect(() => {
+     const h = (e: KeyboardEvent) => {
+-      if (e.key === "Escape") onClose();
++      if (e.key === "Escape") {
++        if (showCopyTargetSelector) {
++          setShowCopyTargetSelector(false);
++          return;
++        }
++        onClose();
++      }
+       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") onSave(draft);
+     };
+     window.addEventListener("keydown", h);
+     return () => window.removeEventListener("keydown", h);
+-  }, [draft, onClose, onSave]);
++  }, [draft, onClose, onSave, showCopyTargetSelector]);
+ 
+   const set = (field: keyof MapEntry) =>
+     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+@@ -44,6 +266,70 @@ export function EditModal({ map, onSave, onClose }: Props) {
+   const setVal = <K extends keyof MapEntry>(field: K, val: MapEntry[K]) =>
+     setDraft((d) => ({ ...d, [field]: val }));
+ 
++  const setMarkerPos = (markerType: keyof MarkerConfig, pos: MarkerPosition) =>
++    setMarkerConfigDraft((d) => ({ ...d, [markerType]: pos }));
++
++  const updateMarkerSize = (markerType: keyof MarkerConfig, size: number) =>
++    setMarkerConfigDraft((d) => ({
++      ...d,
++      [markerType]: { ...getMarkerPosition(draft, markerType), ...d[markerType], size },
++    }));
++
++  const updateMarkerX = (markerType: keyof MarkerConfig, x: number) =>
++    setMarkerConfigDraft((d) => ({
++      ...d,
++      [markerType]: { ...getMarkerPosition(draft, markerType), ...d[markerType], x },
++    }));
++
++  const updateMarkerY = (markerType: keyof MarkerConfig, y: number) =>
++    setMarkerConfigDraft((d) => ({
++      ...d,
++      [markerType]: { ...getMarkerPosition(draft, markerType), ...d[markerType], y },
++    }));
++
++  const handleImageUpload = async (file: File) => {
++    if (!file.type.startsWith("image/")) {
++      alert("Please select an image file.");
++      return;
++    }
++    try {
++      // Store the original File/Blob directly in IndexedDB
++      // Keyed by MOVABLE square ID (map.id)
++      const storedImage: StoredImage = {
++        id: map.id,
++        blob: file,
++        mimeType: file.type,
++        size: file.size,
++        updatedAt: Date.now(),
++      };
++      await imgDbPut(storedImage);
++
++      // Create an object URL for immediate preview
++      const objectUrl = URL.createObjectURL(file);
++      // Notify parent to update image cache with the object URL, keyed by square ID
++      onImageSaved(map.id, objectUrl);
++      setVal("image", ""); // keep local field empty; actual image in IndexedDB
++    } catch (e) {
++      console.error("Failed to save image:", e);
++      // Show the actual error message if available
++      const msg = e instanceof Error ? e.message : String(e);
++      alert(`Failed to save image: ${msg}`);
++    }
++  };
++
++  const handleImageRemove = async () => {
++    try {
++      // Delete by MOVABLE square ID (map.id)
++      await imgDbDelete(map.id);
++      onImageRemoved(map.id);
++      setVal("image", "");
++    } catch (e) {
++      console.error("Failed to remove image:", e);
++      const msg = e instanceof Error ? e.message : String(e);
++      alert(`Failed to remove image: ${msg}`);
++    }
++  };
++
+   const pal = REGION_PALETTE[
+     map.region === "Icy Wastelands" ? "iw"
+     : map.region === "Volcanic Mountains" ? "vm"
+@@ -54,7 +340,7 @@ export function EditModal({ map, onSave, onClose }: Props) {
+ 
+   const activeTheme = draft.theme ? THEMES[draft.theme] : undefined;
+   const chain = chainFor(map.id);
+-  const chainIndex = chain ? chain.ids.indexOf(map.id) : -1;
++  const chainIndex = (chain && Array.isArray(chain.ids)) ? chain.ids.indexOf(map.id) : -1;
+ 
+   // Modal header derives its accent from active theme or region
+   const headerAccent = activeTheme?.accentColor || pal.accent;
+@@ -63,6 +349,12 @@ export function EditModal({ map, onSave, onClose }: Props) {
+ 
+   const expDef = EXPLORATION_DEFS[draft.explorationState ?? "not_viewed"];
+ 
++  const handleCopySquare = async (destPhysicalKey: string) => {
++    setShowCopyTargetSelector(false);
++    await onCopySquare(physicalKey, destPhysicalKey);
++    onClose();
++  };
++
+   return (
+     <div
+       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+@@ -124,7 +416,7 @@ export function EditModal({ map, onSave, onClose }: Props) {
+               />
+             </div>
+             {/* Chain progress dots */}
+-            {chain && (
++            {chain && Array.isArray(chain.ids) && (
+               <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+                 {chain.ids.map((cid, i) => (
+                   <div key={cid} title={cid} style={{
+@@ -147,31 +439,150 @@ export function EditModal({ map, onSave, onClose }: Props) {
+         {/* ΓöÇΓöÇ Scrollable form ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+         <div style={{ overflowY: "auto", flex: 1, padding: "18px 20px" }}>
+ 
+-          {/* Row 1: Name + Type */}
++          {/* Row 1: Name + Terrain */}
+           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px 16px", marginBottom: 14 }}>
+             <Field label="Map Name">
+               <input ref={nameRef} type="text" value={draft.name} onChange={set("name")}
+                 placeholder="Enter a nameΓÇª" style={iStyle} />
+             </Field>
+-            <Field label="Type / Terrain">
+-              <input type="text" value={draft.type} onChange={set("type")}
+-                placeholder="Forest, Dungeon, VillageΓÇª" style={iStyle} />
++            <Field label="Terrain">
++              <select value={draft.type} onChange={set("type")} style={iStyle}>
++                <option value="">ΓÇö Select ΓÇö</option>
++                <option value="Arctic">Arctic</option>
++                <option value="Coast">Coast</option>
++                <option value="Desert">Desert</option>
++                <option value="Forest">Forest</option>
++                <option value="Grassland">Grassland</option>
++                <option value="Mountain">Mountain</option>
++                <option value="Swamp">Swamp</option>
++                <option value="Underdark">Underdark</option>
++                {draft.type && !["Arctic", "Coast", "Desert", "Forest", "Grassland", "Mountain", "Swamp", "Underdark", ""].includes(draft.type) && (
++                  <option value={draft.type}>{draft.type} (custom)</option>
++                )}
++              </select>
+             </Field>
+           </div>
+ 
++          {/* Full Swap button ΓÇö placed below Name/Type, before Visual section */}
++          <Field label="Full Swap" mb={14}>
++            <button
++              type="button"
++              onClick={() => {
++                onActivateSectionSwap(physicalKey);
++                onClose();
++              }}
++              style={{
++                background: "#080a0e", border: "1px solid #f0c04055",
++                color: "#f0c040", padding: "8px 16px", borderRadius: 6,
++                cursor: "pointer", fontSize: 12, fontFamily: "inherit",
++                display: "inline-flex", alignItems: "center", gap: 6,
++              }}
++              title="Swap ALL content (including image, square ID, and region) with another square. The square ID and region MOVE with the content."
++            >
++              <span>Γçä</span> Full Swap with Another Square
++            </button>
++            <div style={{ fontSize: 10, color: "#2e3447", marginTop: 6 }}>
++              Swaps name, type, description, notes, clues, theme, exploration state, resting location, cover type, rest type, square ID, region, and attached image. The square ID and region move with the content.
++            </div>
++          </Field>
++
++          {/* Copy Square button */}
++          <Field label="Copy Square" mb={14}>
++            {showCopyTargetSelector ? (
++              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
++                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
++                  <label style={{ fontSize: 11, color: "#8b949e", minWidth: 80 }}>Destination</label>
++                  <select
++                    value={""}
++                    onChange={(e) => handleCopySquare(e.target.value)}
++                    style={{
++                      flex: 1,
++                      minWidth: 200,
++                      background: "#080a0e",
++                      border: "1px solid #1e2535",
++                      color: "#c9d1d9",
++                      padding: "6px 10px",
++                      borderRadius: 6,
++                      fontSize: 12,
++                      fontFamily: "inherit",
++                    }}
++                    defaultValue=""
++                  >
++                    <option value="" disabled>ΓÇö Select destination cell ΓÇö</option>
++                    {copyTargetOptions.map((opt) => (
++                      <option key={opt.physicalKey} value={opt.physicalKey}>
++                        {opt.physicalKey} [{opt.region}]${opt.name ? ` ΓÇö ${opt.name}` : ""}${opt.movableId ? ` (ID: ${opt.movableId})` : ""}
++                      </option>
++                    ))}
++                  </select>
++                  <button
++                    type="button"
++                    onClick={() => setShowCopyTargetSelector(false)}
++                    style={{
++                      background: "#080a0e", border: "1px solid #dc262655",
++                      color: "#f87171", padding: "6px 10px", borderRadius: 6,
++                      cursor: "pointer", fontSize: 11, fontFamily: "inherit",
++                    }}
++                  >
++                    Cancel
++                  </button>
++                </div>
++                <div style={{ fontSize: 10, color: "#2e3447" }}>
++                  Copies all content (name, type, description, notes, clues, theme, exploration state, rest data, region, markers, image) to the destination. Source unchanged. Destination gets its physical key as new square ID.
++                </div>
++              </div>
++            ) : (
++              <button
++                type="button"
++                onClick={() => setShowCopyTargetSelector(true)}
++                style={{
++                  background: "#080a0e", border: "1px solid #3b82f655",
++                  color: "#60a5fa", padding: "8px 16px", borderRadius: 6,
++                  cursor: "pointer", fontSize: 12, fontFamily: "inherit",
++                  display: "inline-flex", alignItems: "center", gap: 6,
++                }}
++                title="Copy this square's content to another physical cell. Source unchanged. Destination receives a copy with its own square ID."
++              >
++                <span>≡ƒôï</span> Copy Square to Another Cell
++              </button>
++            )}
++          </Field>
++
+           {/* ΓöÇΓöÇ Section: Visual ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+           <SectionHeader label="Visual" />
+ 
+           {/* Theme picker */}
+-          <Field label="Theme / Colour Palette" mb={12}>
++          <Field label="Theme / Color Palette" mb={12}>
+             <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+-              {Object.entries(THEMES).map(([key, def]) => {
+-                const active = draft.theme === key;
+-                const color = def.accentColor || "#555";
++              {/* None option to clear theme */}
++              <button
++                onClick={() => setVal("theme", "")}
++                style={{
++                  background: draft.theme === "" ? "#22c55e28" : "transparent",
++                  border: `1px solid ${draft.theme === "" ? "#22c55e" : "#22c55e44"}`,
++                  color: draft.theme === "" ? "#22c55e" : "#22c55e88",
++                  borderRadius: 5,
++                  padding: "3px 9px",
++                  fontSize: 11,
++                  cursor: "pointer",
++                  fontFamily: "inherit",
++                  display: "flex", alignItems: "center", gap: 5,
++                  transition: "all 0.12s",
++                  whiteSpace: "nowrap",
++                }}
++              >
++                <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#22c55e", display: "inline-block", flexShrink: 0 }} />
++                None
++              </button>
++              {/* Dynamic themes from App state */}
++              {themes.map((chain) => {
++                const def = THEMES[chain.key];
++                const active = draft.theme === chain.key;
++                const color = def?.accentColor || chain.color || "#555";
+                 return (
+                   <button
+-                    key={key}
+-                    onClick={() => setVal("theme", key)}
++                    key={chain.key}
++                    onClick={() => setVal("theme", chain.key)}
+                     style={{
+                       background: active ? `${color}28` : "transparent",
+                       border: `1px solid ${active ? color : color + "44"}`,
+@@ -186,16 +597,102 @@ export function EditModal({ map, onSave, onClose }: Props) {
+                       whiteSpace: "nowrap",
+                     }}
+                   >
+-                    {def.accentColor && (
+-                      <span style={{ width: 7, height: 7, borderRadius: "50%", background: def.accentColor, display: "inline-block", flexShrink: 0 }} />
++                    {color && (
++                      <span style={{ width: 7, height: 7, borderRadius: "50%", background: color, display: "inline-block", flexShrink: 0 }} />
+                     )}
+-                    {def.label}
++                    {chain.label}
+                   </button>
+                 );
+               })}
+             </div>
+           </Field>
+ 
++          {/* Attached Image */}
++          <Field label="Attached Image" mb={12}>
++            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
++              <input
++                type="file"
++                accept="image/*"
++                id="imageUpload"
++                style={{ display: "none" }}
++                onChange={async (e) => {
++                  const file = e.target.files?.[0];
++                  if (!file) return;
++                  await handleImageUpload(file);
++                  e.target.value = "";
++                }}
++              />
++              {imageUrl ? (
++                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
++                  <div style={{ position: "relative", width: 80, height: 60, flexShrink: 0 }}>
++                    <img
++                      src={imageUrl}
++                      alt="Attached"
++                      style={{
++                        width: "100%", height: "100%", objectFit: "cover",
++                        borderRadius: 4, border: "1px solid #1e2535",
++                      }}
++                    />
++                    <button
++                      type="button"
++                      onClick={handleImageRemove}
++                      style={{
++                        position: "absolute", top: -6, right: -6,
++                        width: 20, height: 20, borderRadius: "50%",
++                        background: "#7f1d1d", border: "1px solid #dc2626",
++                        color: "#f87171", cursor: "pointer",
++                        fontSize: 12, lineHeight: 1, display: "flex",
++                        alignItems: "center", justifyContent: "center",
++                      }}
++                      title="Remove image"
++                    >
++                      Γ£ò
++                    </button>
++                  </div>
++                  <button
++                    type="button"
++                    onClick={() => document.getElementById("imageUpload")?.click()}
++                    style={{
++                      background: "#080a0e", border: "1px solid #1e2535",
++                      color: "#8b949e", padding: "6px 12px", borderRadius: 6,
++                      cursor: "pointer", fontSize: 12, fontFamily: "inherit",
++                    }}
++                  >
++                    Replace Image
++                  </button>
++                </div>
++              ) : (
++                <button
++                  type="button"
++                  onClick={() => document.getElementById("imageUpload")?.click()}
++                  style={{
++                    background: "#080a0e", border: "1px solid #1e2535",
++                    color: "#8b949e", padding: "8px 16px", borderRadius: 6,
++                    cursor: "pointer", fontSize: 12, fontFamily: "inherit",
++                    display: "inline-flex", alignItems: "center", gap: 6,
++                  }}
++                >
++                  <span>≡ƒôÄ</span> Attach Image
++                </button>
++              )}
++              <button
++                type="button"
++                onClick={() => onActivateFieldSwap(physicalKey, "image")}
++                style={{
++                  background: "#080a0e", border: "1px solid #f0c04055",
++                  color: "#f0c040", padding: "6px 10px", borderRadius: 6,
++                  cursor: "pointer", fontSize: 11, fontFamily: "inherit",
++                  display: "inline-flex", alignItems: "center", gap: 4,
++                  whiteSpace: "nowrap",
++                }}
++                title="Swap this image with another square"
++              >
++                Γçä Swap
++              </button>
++            </div>
++          </Field>
++
++
+           {/* ΓöÇΓöÇ Section: Exploration ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+           <SectionHeader label="Exploration Status" />
+ 
+@@ -229,7 +726,7 @@ export function EditModal({ map, onSave, onClose }: Props) {
+             </div>
+             {draft.explorationState === "not_viewed" && (
+               <div style={{ fontSize: 10, color: "#2e3447", marginTop: 6 }}>
+-                Fog of War ΓÇö cell renders as solid black with all content hidden.
++                Fog of War: Cell renders as solid black with all content hidden
+               </div>
+             )}
+             {draft.explorationState === "viewed" && (
+@@ -337,9 +834,25 @@ export function EditModal({ map, onSave, onClose }: Props) {
+           </Field>
+ 
+           <Field label="DM Notes  (private)" mb={12}>
+-            <textarea value={draft.notes} onChange={set("notes")}
+-              placeholder="Private DM notes ΓÇö stat blocks, DCs, triggersΓÇª" rows={4}
+-              style={{ ...iStyle, resize: "vertical", minHeight: 80 }} />
++            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
++              <textarea value={draft.notes} onChange={set("notes")}
++                placeholder="Private DM notes ΓÇö stat blocks, DCs, triggersΓÇª" rows={4}
++                style={{ ...iStyle, resize: "vertical", minHeight: 80 }} />
++              <button
++                type="button"
++                onClick={() => onActivateFieldSwap(physicalKey, "notes")}
++                style={{
++                  background: "#080a0e", border: "1px solid #f0c04055",
++                  color: "#f0c040", padding: "6px 10px", borderRadius: 6,
++                  cursor: "pointer", fontSize: 11, fontFamily: "inherit",
++                  display: "inline-flex", alignItems: "center", gap: 4,
++                  whiteSpace: "nowrap", alignSelf: "flex-start",
++                }}
++                title="Swap DM Notes with another square"
++              >
++                Γçä Swap Notes
++              </button>
++            </div>
+           </Field>
+ 
+           <Field label="Clues / Chain Links" mb={0}>
+@@ -347,6 +860,64 @@ export function EditModal({ map, onSave, onClose }: Props) {
+               placeholder="Clue chain info, leads toΓÇª" rows={3}
+               style={{ ...iStyle, resize: "vertical", minHeight: 64 }} />
+           </Field>
++
++          {/* ΓöÇΓöÇ Section: Marker Position & Size ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
++          <SectionHeader label="Marker Position & Size" />
++
++          <Field label="Viewed Marker" mb={10}>
++            <MarkerControls
++              markerType="viewed"
++              pos={getMarkerPosition(draft, "viewed")}
++              draftConfig={markerConfigDraft.viewed}
++              onSizeChange={(v) => updateMarkerSize("viewed", v)}
++              onXChange={(v) => updateMarkerX("viewed", v)}
++              onYChange={(v) => updateMarkerY("viewed", v)}
++            />
++          </Field>
++
++          <Field label="In Progress Marker" mb={10}>
++            <MarkerControls
++              markerType="inProgress"
++              pos={getMarkerPosition(draft, "inProgress")}
++              draftConfig={markerConfigDraft.inProgress}
++              onSizeChange={(v) => updateMarkerSize("inProgress", v)}
++              onXChange={(v) => updateMarkerX("inProgress", v)}
++              onYChange={(v) => updateMarkerY("inProgress", v)}
++            />
++          </Field>
++
++          <Field label="Short Rest Marker" mb={10}>
++            <MarkerControls
++              markerType="shortRest"
++              pos={getMarkerPosition(draft, "shortRest")}
++              draftConfig={markerConfigDraft.shortRest}
++              onSizeChange={(v) => updateMarkerSize("shortRest", v)}
++              onXChange={(v) => updateMarkerX("shortRest", v)}
++              onYChange={(v) => updateMarkerY("shortRest", v)}
++            />
++          </Field>
++
++          <Field label="Long Rest Marker" mb={10}>
++            <MarkerControls
++              markerType="longRest"
++              pos={getMarkerPosition(draft, "longRest")}
++              draftConfig={markerConfigDraft.longRest}
++              onSizeChange={(v) => updateMarkerSize("longRest", v)}
++              onXChange={(v) => updateMarkerX("longRest", v)}
++              onYChange={(v) => updateMarkerY("longRest", v)}
++            />
++          </Field>
++
++          <Field label="Completed Marker" mb={0}>
++            <MarkerControls
++              markerType="completed"
++              pos={getMarkerPosition(draft, "completed")}
++              draftConfig={markerConfigDraft.completed}
++              onSizeChange={(v) => updateMarkerSize("completed", v)}
++              onXChange={(v) => updateMarkerX("completed", v)}
++              onYChange={(v) => updateMarkerY("completed", v)}
++            />
++          </Field>
+         </div>
+ 
+         {/* ΓöÇΓöÇ Footer ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ */}
+@@ -372,7 +943,7 @@ export function EditModal({ map, onSave, onClose }: Props) {
+           </div>
+           <div style={{ display: "flex", gap: 8 }}>
+             <ModalBtn onClick={onClose} variant="ghost">Cancel</ModalBtn>
+-            <ModalBtn onClick={() => onSave(draft)} variant="primary">≡ƒÆ╛ Save</ModalBtn>
++            <ModalBtn onClick={() => onSave({ ...draft, markerConfig: markerConfigDraft })} variant="primary">≡ƒÆ╛ Save</ModalBtn>
+           </div>
+         </div>
+       </div>
